@@ -6,7 +6,7 @@ import type { Brewer, PressureControl, DrinkIngredient, DrinkRecipe, Grinder, Gr
 import { describeIngredients } from '../lib/tasting';
 import { uid } from '../lib/util';
 import { IngredientRows, sortRecipes } from '../components/Drink';
-import { METHODS, METHOD_ORDER, describeStages } from '../lib/profiles';
+import { BREWER_TYPES, METHODS, METHOD_ORDER, brewerKinds, describeStages } from '../lib/profiles';
 import { grindOptionsCount, isValidScale } from '../lib/grind';
 import { Empty, Field, More, NumberInput, Page, Section, Segmented, TextInput, useToast } from '../components/ui';
 import { GrindControl } from '../components/GrindControl';
@@ -141,6 +141,7 @@ export const BrewerForm = () => {
   const [lever, setLever] = useState<boolean | undefined>();
   const [pressure, setPressure] = useState<PressureControl>('profile');
   const [pumpBar, setPumpBar] = useState<number | undefined>(9);
+  const [worksLike, setWorksLike] = useState<string | undefined>();
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -148,12 +149,15 @@ export const BrewerForm = () => {
     db.brewers.get(id).then((b) => {
       if (!b) return navigate('/kit', { replace: true });
       setExisting(b); setName(b.name); setMethod(b.method); setProductUrl(b.productUrl ?? ''); setNotes(b.notes ?? ''); setLever(b.manualLever);
-      setPressure(b.pressure ?? 'profile'); setPumpBar(b.pumpBar ?? 9);
+      setPressure(b.pressure ?? 'profile'); setPumpBar(b.pumpBar ?? 9); setWorksLike(b.worksLike);
     });
   }, [id, navigate]);
 
   // Until you tick or untick it, guess from the name.
   const leverShown = lever ?? looksLikeLever(name);
+
+  // Only ask when the name doesn't say what it is.
+  const types = name.trim() && !brewerKinds({ name }).length ? BREWER_TYPES.filter((t) => t.method === method) : [];
 
   const save = async () => {
     if (!name.trim()) return setError('Give it a name.');
@@ -161,6 +165,7 @@ export const BrewerForm = () => {
     const newId = await saveBrewer({
       id, name: name.trim(), method, productUrl: productUrl.trim() || undefined, notes: notes.trim() || undefined, isActive: existing?.isActive ?? true,
       manualLever: method === 'espresso' ? leverShown : undefined,
+      worksLike: types.some((t) => t.kind === worksLike) ? worksLike : undefined,
       pressure: method === 'espresso' && !leverShown && pressure !== 'profile' ? pressure : undefined,
       pumpBar: method === 'espresso' && !leverShown && pressure !== 'profile' ? pumpBar ?? 9 : undefined,
     });
@@ -182,6 +187,11 @@ export const BrewerForm = () => {
         <Field label="Brew method" hint={method ? METHODS[method].blurb : 'Decides which settings and profile stages you see.'}>
           <Segmented options={METHOD_ORDER.map((m) => ({ value: m, label: METHODS[m].label }))} value={method} onChange={(v) => v && setMethod(v)} />
         </Field>
+        {types.length > 0 && (
+          <Field label="Works most like" hint="Optional. Picks the preset recipes to suggest, and helps bArIsta advise on it.">
+            <Segmented options={types.map((t) => ({ value: t.kind, label: t.label }))} value={worksLike} onChange={setWorksLike} allowNone />
+          </Field>
+        )}
         {method === 'espresso' && (
           <label className="row" style={{ cursor: 'pointer', alignItems: 'flex-start' }}>
             <input type="checkbox" checked={leverShown} onChange={(e) => setLever(e.target.checked)} style={{ width: 20, height: 20, marginTop: 2 }} />

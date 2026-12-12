@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Bean, Brew, Brewer, Grinder, Profile } from './types';
-import { adviceReminder, buildContext, savedRecipeFor, canAdvise, followedAdvice, cleanSettings, describePlanned, dialIn, PERSONA, refineRecipe, startingRecipe, type AdviceInput } from './advice';
+import { adviceReminder, buildContext, savedRecipeFor, canAdvise, cleanSettings, describePlanned, dialIn, dialInTask, METHOD_GUIDE, PERSONA, profilesToSend, recipeTask, refineRecipe, refineTask, startingRecipe, type AdviceInput } from './advice';
+import { BUILT_IN_PROFILES } from './profiles';
+import { beanGuide, effectiveAdvice, followedAdvice, numbersSay, usualRecipe } from './brewFacts';
 import { adviceToApply, brewAgainUrl } from '../components/BrewAdvice';
-import { BrewDB, db, dismissAdvice, dismissBeanRecipe, saveBeanRecipe, saveAdvice, saveBean, saveBrew, useDatabase } from './db';
+import { answerAdvice, BrewDB, db, dismissAdvice, dismissBeanRecipe, saveBeanRecipe, saveAdvice, saveBean, saveBrew, useDatabase } from './db';
 
 const NOW = new Date('2026-12-08T08:00:00');
 const bean: Bean = {
@@ -46,10 +48,10 @@ describe('what bArIsta is told', () => {
 });
 
 describe('starting recipe', () => {
-  it('asks with thinking on and strict JSON, and keeps only sensible numbers', async () => {
+  it('asks with thinking off and strict JSON, and keeps only sensible numbers', async () => {
     const { f, sent } = fake({ doseG: 18, outG: 40, grind: 3.27, tempC: 94, timeS: 30, profile: 'Lever', technique: 'Preheat well.', why: 'Light natural: go longer.' });
     const r = await startingRecipe('sk-or-test', input([]), [opus], f);
-    expect(sent[0].reasoning).toEqual({ enabled: true, exclude: true });
+    expect(sent[0].reasoning).toBeUndefined();
     expect((sent[0].response_format as { type: string }).type).toBe('json_schema');
     expect(r).toMatchObject({ doseG: 18, outG: 40, grindSetting: 3.3, waterTempC: 94, timeS: 30, profile: 'Lever', technique: 'Preheat well.', cost: 0.0012 });
   });
@@ -82,7 +84,7 @@ describe('dial-in help', () => {
   it('sends this brew separately from the earlier ones', async () => {
     const earlier = brew('old', { brewedAt: '2026-12-05T08:00:00.000Z', tasting: { stars: 3, notes: [] } });
     const now = brew('now', { tasting: { stars: 2.5, bottleneck: 'too_sour', notes: [] } });
-    const { f, sent } = fake({ change: 'Grind finer: 3.2.', why: 'Sour and fast.', expect: 'Sweeter.', alsoCheck: 'Did you WDT?', next: { doseG: 18, outG: 36, grind: 3.2, tempC: null } });
+    const { f, sent } = fake({ change: 'Grind finer: 3.2.', why: 'Sour and fast.', expect: 'Sweeter.', question: 'Did you WDT?', ifYes: null, next: { doseG: 18, outG: 36, grind: 3.2, tempC: null } });
     const a = await dialIn('sk-or-test', now, input([earlier, now]), [opus], f);
     const user = (sent[0].messages as { content: string }[])[1].content;
     expect(user).toContain('THIS BREW: 2026-12-07');
@@ -129,7 +131,7 @@ describe('refining what you entered', () => {
     const user = (sent[0].messages as { content: string }[])[1].content;
     expect(user).toContain('PLANNED: 18g → 40g (1:2.2); grind 3.4 on Fellow Opus 2; 93°C');
     expect(user).toContain('Change at most two things');
-    expect(sent[0].reasoning).toEqual({ enabled: true, exclude: true });
+    expect(sent[0].reasoning).toBeUndefined();
     expect(r).toMatchObject({ grindSetting: 3.2, why: 'Grind a step finer: last time ran fast.', reasons: { dose: 'keep 18 g', grind: '0.2 finer than planned: last time at 3.4 ran fast and sour' } });
   });
 });
@@ -209,5 +211,135 @@ describe('starting recipes and refines saved on the bean', () => {
     const b = await db.beans.get(id);
     expect(b?.recipes?.espresso).toMatchObject({ kind: 'refine', dismissed: true });
     expect(savedRecipeFor(b, 'espresso', [])).toBeNull();
+  });
+});
+
+describe('filter brews get filter advice', () => {
+  const chemex: Brewer = { id: 'chemex', name: 'Chemex 6 cup', method: 'filter', isActive: true, createdAt: '', updatedAt: '' };
+  const v60: Brewer = { ...chemex, id: 'v60', name: 'Hario V60 02' };
+  const mine: Profile = { ...lever, id: 'own', name: 'My Chemex', method: 'filter' };
+  const filter = (brews: Brew[], brewer = chemex): AdviceInput => ({
+    method: 'filter', bean, brewer, brewers: [flair, chemex, v60], grinder: opus, brews, profiles: [...BUILT_IN_PROFILES, mine], now: NOW,
+  });
+  const pour = (id: string, extra: Partial<Brew> = {}) => brew(id, { method: 'filter', brewerId: 'chemex', doseG: 30, outG: 500, grindSetting: 7, totalTimeS: 330, ...extra });
+
+  it('sends only the presets that suit the brewer, plus your own', () => {
+    expect(profilesToSend(filter([])).map((p) => p.name)).toEqual(['My Chemex', 'Chemex']);
+    const ctx = buildContext(filter([]));
+    expect(ctx).toContain('RECOMMENDED RECIPE: “Chemex”, 30g → 500g (1:16.7), 95°C');
+    expect(ctx).not.toMatch(/Kasuya|Hoffmann|phin \(|Kalita/);
+  });
+  it('sends no profiles to a machine that can’t run them, and falls back on the method’s usual recipe', () => {
+    const meraki: Brewer = { ...flair, manualLever: false, pressure: 'preinfusion', pumpBar: 9 };
+    const c = { ...input([]), brewer: meraki, profiles: BUILT_IN_PROFILES };
+    expect(profilesToSend(c)).toEqual([]);
+    expect(buildContext(c)).toContain('RECOMMENDED RECIPE: 18g → 36g (1:2), 93°C');
+    // A dripper we don't recognise gets the method's numbers, not another brewer's pours.
+    expect(buildContext(filter([], { ...chemex, name: 'Melitta cone' }))).toContain('RECOMMENDED RECIPE: 15g → 250g (1:16.7), 94°C');
+  });
+  it('uses the everyday espresso preset, not the first by name', () => {
+    expect(buildContext({ ...input([]), brewer: { ...flair, name: 'Bianca', manualLever: false }, profiles: BUILT_IN_PROFILES })).toContain('RECOMMENDED RECIPE: “Classic 9 bar”');
+  });
+  it('says which brewer each past brew used, and puts this one first', () => {
+    const other = { beanId: 'x', tasting: { stars: 5, notes: [] } };
+    const ctx = buildContext(filter([
+      pour('a', { tasting: { stars: 3, bottleneck: 'too_bitter', notes: [] } }),
+      pour('b', { ...other, brewerId: 'v60' }), pour('c', { ...other, tasting: { stars: 4, notes: [] } }),
+      brew('shot', { tasting: { stars: 4, notes: ['Plum'] } }),
+    ]));
+    expect(ctx).toContain('2026-12-07 on Chemex 6 cup: 30g → 500g');
+    const best = ctx.split('ON OTHER BEANS:')[1];
+    expect(best.indexOf('on Chemex 6 cup')).toBeLessThan(best.indexOf('on Hario V60 02'));
+    expect(ctx).toMatch(/THIS BEAN BREWED OTHER WAYS.*\n {2}Espresso, 2026-12-07 on Flair PRO 2/);
+  });
+  it('keeps espresso talk out of the filter, immersion, cold brew and moka instructions', () => {
+    for (const m of ['filter', 'immersion', 'coldbrew', 'moka'] as const) {
+      for (const t of [recipeTask(m), refineTask(m), dialInTask(m)]) expect(t).not.toMatch(/shot|puck|pressure|yield/i);
+    }
+    expect(METHOD_GUIDE.filter).not.toMatch(/shot|puck|pressure|yield|tamp/i);
+  });
+  it('asks for the steps first, then the numbers', async () => {
+    const { f, sent } = fake({ checks: {}, doseG: 30, outG: 500, grind: 7.2, tempC: 95, timeS: 300, profile: 'Chemex', technique: 'x', why: 'y', reasons: {} });
+    const r = await startingRecipe('sk-or-test', filter([]), [opus], f);
+    const schema = (sent[0].response_format as { json_schema: { schema: { properties: object } } }).json_schema.schema;
+    expect(Object.keys(schema.properties)[0]).toBe('checks');
+    expect(r).toMatchObject({ doseG: 30, grindSetting: 7.2, profile: 'Chemex' });
+  });
+});
+
+describe('the sums, memory and the question', () => {
+  const advice = {
+    change: 'Grind coarser: 6.8', why: 'It drained slowly.', expect: 'Sweeter.', next: { doseG: 30, outG: 500, grindSetting: 6.8, waterTempC: 95 }, at: '',
+    question: 'Did the paper seal the spout?', ifYes: 'Fold the thick side over the spout.',
+  };
+  const pour = (id: string, on: string, extra: Partial<Brew> = {}) => brew(id, {
+    method: 'filter', brewerId: 'chemex', doseG: 30, outG: 500, grindSetting: 6.5, waterTempC: 95, totalTimeS: 330, brewedAt: `${on}T08:00:00.000Z`, ...extra,
+  });
+  const usual = usualRecipe('filter', BUILT_IN_PROFILES.find((p) => p.name === 'Chemex'));
+  const say = (brews: Brew[], current?: Brew) => numbersSay({ method: 'filter', beanId: 'pao', brews, grinders: [opus], usual, current });
+
+  it('compares this brew with the usual recipe and the last one', () => {
+    const a = pour('a', '2026-12-05', { tasting: { stars: 3, bottleneck: 'too_bitter', notes: [] } });
+    const b = pour('b', '2026-12-06', { grindSetting: 6.8, totalTimeS: 300, waterTempC: 93, tasting: { stars: 3, bottleneck: 'too_bitter', notes: [] } });
+    const s = say([a], b);
+    expect(s).toContain('THIS BREW against the RECOMMENDED RECIPE: same ratio (1:16.7), 2 °C cooler, 45 s slower.');
+    expect(s).toContain('2026-12-05 → 2026-12-06: grind 6.5 → 6.8 (coarser), 95 → 93 °C; 30 s faster; rating 3 → 3 (no change), still “Too bitter / dry”.');
+    expect(s).toContain('Evidence: 2 rated brews');
+  });
+  it('remembers what it advised, whether it was followed and what came of it', () => {
+    const a = pour('a', '2026-12-05', { tasting: { stars: 3, notes: [] }, advice });
+    const b = pour('b', '2026-12-06', { grindSetting: 6.8, tasting: { stars: 4, notes: [] } });
+    expect(say([a], b)).toContain('After 2026-12-05 you advised “Grind coarser: 6.8”. I followed it on 2026-12-06: rating 3 → 4 (better).');
+    expect(say([a], { ...b, grindSetting: 6.2 })).toContain('I didn’t follow it on 2026-12-06.');
+    expect(say([a])).toContain('I haven’t brewed it since.');
+    expect(say([{ ...a, advice: { ...advice, answer: 'yes' } }], { ...b, grindSetting: 6.5 }))
+      .toContain('you advised “Fold the thick side over the spout.” (you asked “Did the paper seal the spout?”, I answered yes). I kept the settings as you said');
+  });
+  it('doesn’t compare grinds across brewers or grinders', () => {
+    const a = pour('a', '2026-12-05', { tasting: { stars: 3, notes: [] } });
+    expect(say([a], pour('b', '2026-12-06', { brewerId: 'v60' }))).not.toContain('→ 2026-12-06');
+  });
+  it('a yes swaps the change for the technique fix and keeps every setting', () => {
+    const b = pour('b', '2026-12-06', { advice });
+    expect(effectiveAdvice(b)).toMatchObject({ change: 'Grind coarser: 6.8', techniqueOnly: false });
+    for (const answer of ['no', 'unsure'] as const) expect(effectiveAdvice({ ...b, advice: { ...advice, answer } })!.next.grindSetting).toBe(6.8);
+    const yes = { ...b, advice: { ...advice, answer: 'yes' as const } };
+    expect(effectiveAdvice(yes)).toMatchObject({ change: 'Fold the thick side over the spout.', techniqueOnly: true, next: { doseG: 30, outG: 500, grindSetting: 6.5, waterTempC: 95 } });
+    expect(followedAdvice(yes, pour('c', '2026-12-07'))).toBe(true);
+  });
+  it('saves the answer with the advice', async () => {
+    useDatabase(new BrewDB(`test-${Math.random()}`));
+    await db.brews.add(pour('b', '2026-12-06', { advice }));
+    await answerAdvice('b', 'no');
+    expect((await db.brews.get('b'))?.advice).toMatchObject({ change: 'Grind coarser: 6.8', answer: 'no' });
+  });
+  it('keeps the question, idea and working, and tells bArIsta what you answered when you ask again', async () => {
+    const { f, sent } = fake({
+      checks: { recipe: 'Slower than usual.', method: 'None.', bean: 'Bitter twice.', decision: 'Coarser.' }, change: 'Coarser: 7.', why: 'x', expect: 'y',
+      question: 'Did it stall?', ifYes: 'Pour more gently.', next: { doseG: 30, outG: 500, grind: 7, tempC: 95 }, reasons: {}, idea: 'Try it as a long espresso.',
+    });
+    const now = pour('b', '2026-12-06', { advice: { ...advice, answer: 'no' }, tasting: { stars: 3, notes: [] } });
+    const a = await dialIn('sk-or-test', now, { ...input([now]), method: 'filter' }, [opus], f);
+    expect(a).toMatchObject({ question: 'Did it stall?', ifYes: 'Pour more gently.', idea: 'Try it as a long espresso.', checks: { decision: 'Coarser.' } });
+    expect((sent[0].messages as { content: string }[])[1].content).toContain('YOU ALREADY ASKED about THIS BREW: “Did the paper seal the spout?” I answered no.');
+  });
+  it('knows what a light roast wants, including as espresso', () => {
+    expect(beanGuide(bean, 3)).toMatch(/superb, fruity espresso.*Naturals are fruity.*Very fresh/s);
+    expect(beanGuide({ ...bean, roastLevel: undefined, process: undefined }, 20)).toBeNull();
+  });
+  it('lists your other brewers for ideas, and leaves espresso basics in one place', () => {
+    const ctx = buildContext({ ...input([]), brewers: [flair, { ...flair, id: 'v', name: 'Hario V60', method: 'filter' }, { ...flair, id: 'o', name: 'Old one', isActive: false }] });
+    expect(ctx).toContain('I CAN ALSO BREW WITH: Hario V60 (filter)');
+    expect(ctx).not.toContain('Old one');
+    expect(PERSONA).not.toMatch(/Hoffmann/);
+  });
+  it('measures against the preset you’re using, iced ones included only then', () => {
+    const c: AdviceInput = { ...input([]), method: 'filter', brewer: { ...flair, name: 'Chemex', method: 'filter', manualLever: false }, profiles: BUILT_IN_PROFILES };
+    expect(profilesToSend(c).map((p) => p.name)).toEqual(['Chemex']);
+    expect(buildContext({ ...c, profileName: 'Iced pour-over (flash brew)' })).toContain('RECOMMENDED RECIPE: “Iced pour-over (flash brew)”, 20g → 200g');
+    // A dripper the app doesn't know by name, once you've said what it's like.
+    const odd: AdviceInput = { ...c, brewer: { ...c.brewer!, name: 'Grandad’s cone', worksLike: 'v60' } };
+    expect(buildContext(odd)).toContain('RECOMMENDED RECIPE: “V60 single cup”');
+    expect(buildContext(odd)).toContain('Grandad’s cone (most like the V60)');
   });
 });

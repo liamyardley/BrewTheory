@@ -386,11 +386,23 @@ const KINDS: [string, RegExp][] = [
   ['lever', /\b(flair|robot|cafelat|lever|rok|picopresso|9barista|pavoni|olympia|ponte vecchio)\b/i],
 ];
 
+/** What to offer when the name doesn't say what kind of brewer it is. */
+export const BREWER_TYPES: { kind: string; label: string; method: MethodKind }[] = [
+  { kind: 'v60', label: 'V60', method: 'filter' },
+  { kind: 'kalita', label: 'Kalita', method: 'filter' },
+  { kind: 'chemex', label: 'Chemex', method: 'filter' },
+  { kind: 'phin', label: 'Phin', method: 'filter' },
+  { kind: 'frenchpress', label: 'French press', method: 'immersion' },
+  { kind: 'aeropress', label: 'AeroPress', method: 'immersion' },
+  { kind: 'clever', label: 'Clever', method: 'immersion' },
+];
+
 /** Tags for a brewer from its name (and the lever tick), e.g. ["v60"], to match built-in profiles. */
-export const brewerKinds = (b?: Pick<Brewer, 'name' | 'manualLever'>): string[] => {
+export const brewerKinds = (b?: Pick<Brewer, 'name' | 'manualLever' | 'worksLike'>): string[] => {
   if (!b) return [];
   const out = KINDS.filter(([, re]) => re.test(b.name)).map(([k]) => k);
   if (b.manualLever && !out.includes('lever')) out.push('lever');
+  if (b.worksLike && !out.length) out.push(b.worksLike);
   return out;
 };
 
@@ -400,7 +412,7 @@ const rank = (p: Profile) => {
 };
 
 /** Profiles written for this brewer first, then your own, then the other standard ones. */
-export const profilesFor = (profiles: Profile[], brewer?: Pick<Brewer, 'name' | 'manualLever'>) => {
+export const profilesFor = (profiles: Profile[], brewer?: Pick<Brewer, 'name' | 'manualLever' | 'worksLike'>) => {
   const kinds = brewerKinds(brewer);
   const fits = (p: Profile) => !!p.fits?.some((k) => kinds.includes(k));
   const byName = (a: Profile, b: Profile) => a.name.localeCompare(b.name);

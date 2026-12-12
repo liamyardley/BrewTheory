@@ -253,6 +253,58 @@ First real costs (December 2026): starting recipes $0.0003 (espresso,
 with history) and $0.0008 (Chemex, new bean). Estimate for a heavy month
 (5 cups a day, advice on every cup, 2 bags a week): about $0.25–0.35.
 
+### Changed: thinking off, guided steps, clearer failures (December 2026)
+
+Dialling in a Chemex failed twice: Gemma's thinking used the whole 3,000
+tokens, so the answer came back empty (`finish_reason: "length"`). The
+sections above describe the first version; this is how it works now.
+
+- **Thinking is off.** Each answer opens with `checks`, four short lines
+  written in order: the recommended recipe for the method, other brews with
+  that method, past brews of that bean, then the decision. Dial-in and refine
+  decide on one change (two at most); a starting recipe sets everything.
+  The checks are saved with the answer and shown folded, as "How I got here".
+- **One retry with more room.** An empty or cut-off answer is asked for once
+  more with three times the tokens (3,000, then 9,000). Both tries are
+  counted in the cost.
+- **A message per failure:** ran out of room, empty, wrong format, provider
+  problem, blocked by a safety filter, or connection dropped, with the
+  tokens used and the provider in brackets.
+- **Only presets that suit the brewer** are sent, plus your own (newest six).
+  A fixed-pressure machine gets none. The brewer's usual recipe goes in as
+  `RECOMMENDED RECIPE`.
+- **Written for every method.** The persona covers them all, `HOW IT WORKS`
+  explains the method being brewed and which way to turn each variable, and
+  the example reasons match the method.
+- Past brews now say which brewer they were made on, and up to two tasted
+  brews of the bean by other methods are included.
+
+### Built: memory, the one question, bean ideas and a fuller persona (December 2026)
+
+- **The app does the sums, Gemma judges** (`src/lib/brewFacts.ts`). Each
+  request carries `WHAT THE NUMBERS SAY`: this brew against the recommended
+  recipe, what changed between recent brews and what it did to the time and
+  rating, the best brew of the bean so far, and how many rated brews there are.
+- **Memory of its own advice:** what it suggested, what you answered, whether
+  the next brew followed it, and whether the rating moved.
+- **`BEAN GUIDE`:** what this roast, process and age usually want, e.g. that a
+  light roast is mostly liked as filter but makes a superb espresso brewed
+  finer, hotter and longer.
+- **One question on dial-in advice.** Gemma returns a yes/no question and what
+  to do about a yes (`ifYes`) in the same answer, so tapping costs nothing.
+  Yes swaps the change for that technique fix and keeps every setting; No and
+  Not sure keep the change. The answer is saved (`advice.answer`).
+- **Worth a try (`idea`):** one useful, slightly unexpected thing this coffee
+  could do with the kit you have. It never alters the recommended settings.
+- **Persona:** no longer modelled on a real person. It covers every method,
+  how extraction and strength work, putting the data first, and matching its
+  confidence to the evidence. The prompt in section 4 is the first version;
+  `PERSONA` in `src/lib/advice.ts` is the current one.
+- **Presets:** iced recipes are only sent when you're brewing one; the recipe
+  compared against is the preset in use, if it's a standard one. A filter or
+  immersion brewer the app doesn't know by name can be marked **Works most
+  like** a V60, Chemex, French press and so on (`brewer.worksLike`).
+
 ## 5. Build order
 
 1. Settings: key, model, credit-limit reminder, a "Test connection" button.

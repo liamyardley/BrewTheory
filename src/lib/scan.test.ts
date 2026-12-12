@@ -123,3 +123,45 @@ describe('filling the form', () => {
     expect(cleanFacts({ roastDate: '30/11/2026', altitudeMasl: 99999, weightG: -5, name: 'N/A', roastLevel: 'Charcoal' as never }, { allowDate: true, allowWeight: true })).toEqual({});
   });
 });
+
+describe('when an answer can’t be used', () => {
+  /** Full OpenRouter replies, one per request. */
+  const raw = (...replies: object[]) => {
+    const sent: Record<string, unknown>[] = [];
+    const f = (async (_: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify(replies[Math.min(sent.length, replies.length) - 1]), { status: 200 });
+    }) as unknown as typeof fetch;
+    return { f, sent };
+  };
+  const ask = (f: typeof fetch) => askAi({ key: KEY, system: 's', user: 'u', maxTokens: 3000 }, f);
+  const cutOff = { provider: 'Novita', choices: [{ finish_reason: 'length', message: { content: '' } }], usage: { cost: 0.001, completion_tokens: 3000, completion_tokens_details: { reasoning_tokens: 2950 } } };
+  const good = { choices: [{ finish_reason: 'stop', message: { content: '{"a":1}' } }], usage: { cost: 0.002 } };
+
+  it('gives a cut-off or empty answer one more try with more room, and counts both costs', async () => {
+    const { f, sent } = raw(cutOff, good);
+    const r = await ask(f);
+    expect(sent.map((b) => b.max_tokens)).toEqual([3000, 9000]);
+    expect(r.text).toBe('{"a":1}');
+    expect(r.cost).toBeCloseTo(0.003);
+    const empty = raw({ choices: [{ finish_reason: 'stop', message: { content: null } }] }, good);
+    expect((await ask(empty.f)).text).toBe('{"a":1}');
+  });
+  it('asks once only when the first answer is fine', async () => {
+    const { f, sent } = raw(good);
+    await ask(f);
+    expect(sent).toHaveLength(1);
+  });
+  it('says what went wrong, differently each time', async () => {
+    await expect(ask(raw(cutOff).f)).rejects.toMatchObject({ kind: 'cut-off', message: expect.stringMatching(/ran out of room.*3,000 tokens, 2,950 of them thinking, Novita/) });
+    await expect(ask(raw({ choices: [{ finish_reason: 'stop', message: { content: ' ' } }] }).f)).rejects.toMatchObject({ kind: 'empty', message: expect.stringMatching(/empty answer/) });
+    await expect(ask(raw({ error: { code: 502, message: 'Provider returned error' } }).f)).rejects.toMatchObject({ kind: 'provider', message: expect.stringMatching(/Provider returned error/) });
+    await expect(ask(raw({ choices: [{ finish_reason: 'error', error: { message: 'Disconnected' }, message: { content: '{"a"' } }] }).f)).rejects.toMatchObject({ kind: 'provider' });
+    await expect(ask(raw({ choices: [{ finish_reason: 'content_filter', message: { content: '' } }] }).f)).rejects.toMatchObject({ kind: 'blocked' });
+    expect(() => parseJson('{"a": oops}', '40 tokens')).toThrow(/not in the format.*40 tokens/);
+  });
+  it('explains a connection that drops halfway', async () => {
+    const f = (async () => new Response('{"choi', { status: 200 })) as unknown as typeof fetch;
+    await expect(ask(f)).rejects.toMatchObject({ kind: 'offline' });
+  });
+});

@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, dismissAdvice, dismissBeanRecipe, saveAdvice, saveBeanRecipe } from '../lib/db';
+import { answerAdvice, db, dismissAdvice, dismissBeanRecipe, saveAdvice, saveBeanRecipe } from '../lib/db';
 import { getKey } from '../lib/barista';
 import { adviceReminder, canAdvise, savedRecipeFor, dialIn, refineRecipe, startingRecipe, type AdviceInput, type Planned, type StartingRecipe } from '../lib/advice';
+import { effectiveAdvice } from '../lib/brewFacts';
 import { formatGrind } from '../lib/grind';
 import { formatDuration, relativeDay } from '../lib/util';
 import { Icon } from './Icon';
 import { AiError } from '../lib/scan';
 import { supportMail } from '../config';
-import type { Brew, Grinder, MethodKind, NextSettings, ReasonKey, Reasons } from '../lib/types';
+import type { BaristaAdvice, BaristaChecks, Brew, Grinder, MethodKind, NextSettings, ReasonKey, Reasons } from '../lib/types';
 import { METHODS } from '../lib/profiles';
 
 /** Everything bArIsta needs to know, loaded once. */
@@ -22,7 +23,7 @@ const useAdviceData = () =>
   }, []);
 
 const message = (e: unknown) => (e instanceof AiError || e instanceof Error ? e.message : 'Something went wrong. Try again.');
-const cost = (c?: number) => (c ? <span className="muted num"> · cost ${c.toFixed(3)}</span> : null);
+const cost = (c?: number) => (c ? <span className="muted num"> · cost {c < 0.001 ? 'under $0.001' : `$${c.toFixed(3)}`}</span> : null);
 
 /** "18g → 40g (1:2.2) · grind 3.2 · 94°C" for whatever is set. */
 export const describeSettings = (s: NextSettings & { timeS?: number }, grinder?: Grinder) =>
@@ -64,7 +65,68 @@ export const ReportAnswer = ({ what, text }: { what: string; text: string }) => 
   return href ? <a href={href} className="tiny muted">Report this answer</a> : null;
 };
 
-const Thinking = () => <div className="small muted" role="status">bArIsta is thinking… (this can take 20–30 seconds)</div>;
+const Thinking = () => <div className="small muted" role="status">bArIsta is looking at your brews…</div>;
+
+// ---- Parts every answer shares ---------------------------------------------------
+
+/** Something else this coffee could do, set apart from the settings. */
+const Idea = ({ text }: { text?: string }) =>
+  text ? <div className="small barista-idea"><span className="pastel" aria-hidden="true">✨</span> <span className="strong">Worth a try:</span> {text}</div> : null;
+
+const CHECK_LABELS: [keyof BaristaChecks, string][] = [
+  ['recipe', 'The usual recipe'], ['method', 'Your other brews'], ['bean', 'This bean'], ['decision', 'So'],
+];
+/** bArIsta's working, folded away: shows whether a bad answer came from the data or the reasoning. */
+const HowIGotHere = ({ checks }: { checks?: BaristaChecks }) => {
+  const shown = CHECK_LABELS.filter(([k]) => checks?.[k]);
+  if (!shown.length) return null;
+  return (
+    <details className="small how-got-here">
+      <summary className="muted">How I got here</summary>
+      <ul className="reason-list">
+        {shown.map(([k, label]) => <li key={k}><span className="strong">{label}:</span> {checks![k]}</li>)}
+      </ul>
+    </details>
+  );
+};
+
+const checksText = (c?: BaristaChecks) => CHECK_LABELS.filter(([k]) => c?.[k]).map(([k, label]) => `${label}: ${c![k]}`);
+
+const ANSWERS: { value: NonNullable<BaristaAdvice['answer']>; label: string }[] = [
+  { value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }, { value: 'unsure', label: 'Not sure' },
+];
+
+/** Dial-in advice as it stands: the change (which a "yes" replaces), why, and the question itself. */
+const AdviceText = ({ brew, grinder }: { brew: Brew; grinder?: Grinder }) => {
+  const a = brew.advice!;
+  const now = effectiveAdvice(brew)!;
+  return (
+    <>
+      <div className="stack" style={{ gap: 6 }} aria-live="polite">
+        <div className="small"><span className="tip-who">bArIsta</span> <span className="strong">{now.change}</span></div>
+        {now.why && <div className="small">{now.why}</div>}
+        {!now.techniqueOnly && a.expect && <div className="small"><span className="muted">Expect:</span> {a.expect}</div>}
+        {!now.techniqueOnly && <ReasonList s={a.next} reasons={a.reasons} grinder={grinder} method={brew.method} />}
+      </div>
+      {a.alsoCheck && <div className="small"><span className="muted">Also check:</span> {a.alsoCheck}</div>}
+      {a.question && (
+        <div className="barista-question">
+          <div className="small" id={`ask-${brew.id}`}><span className="muted">One question:</span> {a.question}</div>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} role="group" aria-labelledby={`ask-${brew.id}`}>
+            {ANSWERS.map((x) => (
+              <button key={x.value} type="button" className={`chip${a.answer === x.value ? ' on' : ''}`} aria-pressed={a.answer === x.value}
+                onClick={() => void answerAdvice(brew.id, x.value)}>{x.label}</button>
+            ))}
+          </div>
+          {a.answer === 'no' && <div className="tiny muted">Then it’s likely the settings, so go with the change above.</div>}
+          {a.answer === 'unsure' && <div className="tiny muted">Go with the change above, and look out for this next time.</div>}
+        </div>
+      )}
+      <Idea text={a.idea} />
+      <HowIGotHere checks={a.checks} />
+    </>
+  );
+};
 
 // ---- Before brewing ------------------------------------------------------------
 
@@ -89,7 +151,7 @@ export const StartingRecipeCard = ({ method, beanId, brewerId, grinderId, planne
   const saved = savedRecipeFor(bean, method, data.brews);
   if (!key && !saved) return null;
   const grinder = data.grinders.find((g) => g.id === grinderId);
-  const input: AdviceInput = { method, bean, brewer: data.brewers.find((b) => b.id === brewerId), grinder, brews: data.brews, profiles: data.profiles };
+  const input: AdviceInput = { method, bean, brewer: data.brewers.find((b) => b.id === brewerId), grinder, brews: data.brews, brewers: data.brewers, profiles: data.profiles, profileName: planned.profileName };
   const canRefine = !!planned.doseG && !!planned.outG;
 
   const ask = async (kind: 'start' | 'refine') => {
@@ -132,12 +194,14 @@ export const StartingRecipeCard = ({ method, beanId, brewerId, grinderId, planne
           {r.why && <div className="small">{r.why}</div>}
           <ReasonList s={r} reasons={r.reasons} grinder={savedGrinder ?? grinder} profile={r.profile} method={method} />
           {r.technique && <div className="small"><span className="muted">Technique:</span> {r.technique}</div>}
+          <Idea text={r.idea} />
+          <HowIGotHere checks={r.checks} />
           {!grindHere && r.grindSetting !== undefined && (
             <div className="tiny muted">The grind was for the {savedGrinder?.name ?? 'grinder chosen then'}, so it isn’t applied here.</div>
           )}
           <div className="row tiny" style={{ gap: 10 }}>
             {r.cost ? <span>{cost(r.cost)}</span> : null}
-            <ReportAnswer what={saved.kind === 'refine' ? 'refined settings' : 'starting recipe'} text={[describeSettings(r, savedGrinder ?? grinder), r.why, ...Object.entries(r.reasons ?? {}).map(([k, v]) => `${k}: ${v}`), r.technique].filter(Boolean).join('\n')} />
+            <ReportAnswer what={saved.kind === 'refine' ? 'refined settings' : 'starting recipe'} text={[describeSettings(r, savedGrinder ?? grinder), r.why, ...Object.entries(r.reasons ?? {}).map(([k, v]) => `${k}: ${v}`), r.technique, r.idea, ...checksText(r.checks)].filter(Boolean).join('\n')} />
           </div>
           <div className="row" style={{ gap: 8 }}>
             <button type="button" className="btn primary sm" onClick={() => onUse(grindHere ? r : { ...r, grindSetting: undefined })}>Use this</button>
@@ -185,7 +249,7 @@ export const AdviceOnForm = ({ beanId, method, sourceId, current, grinderId, onA
   const grinders = useLiveQuery(() => db.grinders.toArray(), []);
   if (!found) return null;
   const { brew, since } = found;
-  const a = brew.advice!;
+  const a = effectiveAdvice(brew)!;
   const grinder = grinders?.find((g) => g.id === brew.grinderId);
   const sameGrinder = !!grinderId && grinderId === brew.grinderId;
   const todo = adviceToApply(a.next, current, sameGrinder);
@@ -200,11 +264,7 @@ export const AdviceOnForm = ({ beanId, method, sourceId, current, grinderId, onA
           onClick={() => void dismissAdvice(brew.id)} style={{ marginTop: -6 }}><Icon name="x" size={16} /></button>
       </div>
       <div className="stack" style={{ gap: 6 }}>
-        <div className="small"><span className="tip-who">bArIsta</span> <span className="strong">{a.change}</span></div>
-        {a.why && <div className="small">{a.why}</div>}
-        {a.expect && <div className="small"><span className="muted">Expect:</span> {a.expect}</div>}
-        <ReasonList s={a.next} reasons={a.reasons} grinder={grinder} method={brew.method} />
-        {a.alsoCheck && <div className="small"><span className="muted">Also check:</span> {a.alsoCheck}</div>}
+        <AdviceText brew={brew} grinder={grinder} />
         {pending ? (
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn primary sm" onClick={() => onApply(todo)}>Use these settings</button>
@@ -240,6 +300,7 @@ export const DialInCard = ({ brew }: { brew: Brew }) => {
   const [error, setError] = useState('');
   const key = getKey();
   const a = brew.advice;
+  const now = effectiveAdvice(brew);
   if (!data) return null;
   const grinder = data.grinders.find((g) => g.id === brew.grinderId);
 
@@ -258,7 +319,7 @@ export const DialInCard = ({ brew }: { brew: Brew }) => {
     try {
       const advice = await dialIn(key, brew, {
         method: brew.method, bean, brewer: data.brewers.find((b) => b.id === brew.brewerId), grinder,
-        brews: data.brews, profiles: data.profiles, now: new Date(brew.brewedAt),
+        brews: data.brews, brewers: data.brewers, profiles: data.profiles, now: new Date(brew.brewedAt),
       }, data.grinders);
       await saveAdvice(brew.id, advice);
     } catch (e) {
@@ -270,19 +331,15 @@ export const DialInCard = ({ brew }: { brew: Brew }) => {
 
   return (
     <div className="scan-card">
-      {busy ? <Thinking /> : a ? (
+      {busy ? <Thinking /> : a && now ? (
         <div className="stack" style={{ gap: 6 }}>
-          <div className="small"><span className="tip-who">bArIsta</span> <span className="strong">{a.change}</span></div>
-          {a.why && <div className="small">{a.why}</div>}
-          {a.expect && <div className="small"><span className="muted">Expect:</span> {a.expect}</div>}
-          {a.alsoCheck && <div className="small"><span className="muted">Also check:</span> {a.alsoCheck}</div>}
-          {Object.keys(a.next).length > 0 && <div className="small num muted">Next: {describeSettings(a.next, grinder)}{cost(a.cost)}</div>}
-          <ReasonList s={a.next} reasons={a.reasons} grinder={grinder} method={brew.method} />
+          <AdviceText brew={brew} grinder={grinder} />
+          {Object.keys(now.next).length > 0 && <div className="small num muted">Next: {describeSettings(now.next, grinder)}{cost(a.cost)}</div>}
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <Link to={brewAgainUrl(brew, a.next)} className="btn primary sm">Brew again with this</Link>
+            <Link to={brewAgainUrl(brew, now.next)} className="btn primary sm">Brew again with this</Link>
             {key && <button type="button" className="btn ghost sm" onClick={ask}>Ask again</button>}
           </div>
-          <ReportAnswer what="dial-in help" text={[a.change, a.why, a.expect, a.alsoCheck, ...Object.entries(a.reasons ?? {}).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n')} />
+          <ReportAnswer what="dial-in help" text={[a.change, a.why, a.expect, a.alsoCheck, a.question, a.ifYes, a.idea, ...checksText(a.checks), ...Object.entries(a.reasons ?? {}).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n')} />
         </div>
       ) : (
         <button type="button" className="btn soft sm" onClick={ask}>✨ What should I change next time?</button>

@@ -8,7 +8,7 @@ import { SUPPORT_EMAIL, supportMail } from '../config';
 // bArIsta's AI key. The privacy policy describes what the app really does;
 // update it (and its date) whenever that changes.
 
-export const PRIVACY_UPDATED = '11 December 2026';
+export const PRIVACY_UPDATED = '12 December 2026';
 
 const Prose = ({ children }: { children: ReactNode }) => <div className="prose card">{children}</div>;
 
@@ -35,7 +35,7 @@ export const Privacy = () => (
       <p>When you use an AI feature, the details it needs are sent to <a href="https://openrouter.ai" target="_blank" rel="noreferrer">OpenRouter</a> and the AI provider it routes to:</p>
       <ul>
         <li>Scanning a bag: the photo of the bag (made smaller first), and the coffee’s name to look up the roaster’s page.</li>
-        <li>Starting recipe and dial-in help: the bean’s details, your brewer and grinder, and your recent brews of that coffee with their ratings and tasting notes.</li>
+        <li>Starting recipe, refine and dial-in help: the bean’s details; your brewers, grinder and recipes; your recent brews of that coffee and your best brews of others, with their ratings and notes; and bArIsta’s earlier advice on that coffee, with your answers.</li>
       </ul>
       <p>BrewTheory asks OpenRouter to use only providers that don’t keep your data. OpenRouter’s own privacy policy applies to those requests, and you pay OpenRouter directly.</p>
 

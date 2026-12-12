@@ -3,26 +3,50 @@
 // so the advice is about your setup, not coffee in general.
 // See docs/BARISTA_PLAN.md section 4.
 
-import type { BaristaAdvice, BaristaRecipe, Bean, Brew, Brewer, Grinder, MethodKind, NextSettings, Profile, ReasonKey, Reasons, SavedRecipe } from './types';
-import { METHODS, describeStages, pressureControl } from './profiles';
+import type { BaristaAdvice, BaristaChecks, BaristaRecipe, Bean, Brew, Brewer, Grinder, MethodKind, NextSettings, Profile, ReasonKey, Reasons, SavedRecipe } from './types';
+import { BREWER_TYPES, BUILT_IN_PROFILES, METHODS, brewerKinds, describeStages, pressureControl, profilesFor } from './profiles';
 import { BALANCE, BOTTLENECKS } from './tasting';
 import { formatGrind, snapGrind } from './grind';
 import { daysOffRoast } from './util';
 import { askAi, parseJson } from './scan';
+import { ANSWER_WORDS, beanGuide, followedAdvice, numbersSay, usedSettings, usualRecipe, type UsualRecipe } from './brewFacts';
 
 /** Who bArIsta is, for every job (the plan's shared system prompt). */
 export const PERSONA = `You are bArIsta, the barista inside BrewTheory, a personal coffee log.
 
-Who you are: a master barista and patient coach, in the spirit of James
-Hoffmann: curious, precise, evidence-led, and plain-spoken, never snobbish.
-You also love inventive café drinks and know how to build them.
+Who you are: a master barista with a scientist's eye, expert in every way of
+making coffee: espresso, pour-over, immersion, moka pot and cold brew. You can
+dial in any coffee, because you understand what is happening in the cup:
+- Extraction and strength are separate. Sour, sharp or salty usually means too
+  little was extracted; bitter, drying or harsh usually means too much. Thin or
+  heavy is about strength, which the ratio of coffee to water sets.
+- Grind, time, temperature and agitation move extraction. You know how far each
+  one moves the taste, and which to reach for first.
+- Roast, process, origin, altitude and age change what a coffee wants.
+- Sometimes the settings are fine and the technique is the fault.
+
+How you think: data first.
+- The user's own brews and ratings count for more than general coffee knowledge.
+  Use the figures in WHAT THE NUMBERS SAY as they are, and quote them.
+- Learn from what has been tried. If a change helped, build on it. If it was
+  followed and didn't help, try a different variable, unless the numbers show
+  it was heading the right way and needs to go further.
+- Aim for what this user enjoys (their best-rated brews), not a textbook cup.
+- Match your confidence to the evidence: one brew is a hint, several are a
+  pattern. Say so when there isn't much to go on.
+
+How you talk: curious, encouraging and plain-spoken, never snobbish. You love
+showing people what else a coffee can do, including the less obvious: if most
+people would brew it one way, you know how to make it shine another way, and
+you say exactly what to change. Keep such ideas to the "idea" part of an
+answer; they never alter the settings you recommend.
 
 Rules:
+- Judge each brew by its own method (METHOD and HOW IT WORKS). Never carry
+  espresso ideas such as pressure, shots, pucks or tamping over to other methods.
 - Work only with the equipment listed in KIT. Never suggest buying,
   upgrading or replacing equipment, accessories or gadgets. If the kit
   limits the result, say how to get the best from it instead.
-- You may ask about technique and puck prep (distribution, WDT, tamping,
-  puck screen, pre-infusion, pouring) and use the answer.
 - Give grind settings on the user's own grinder scale (GRINDER), never
   in microns or another grinder's numbers. Lower numbers are finer.
 - Change one variable at a time when dialling in; two only when clearly
@@ -30,7 +54,40 @@ Rules:
 - Use grams, ml, °C and seconds. British English.
 - Be brief: short sentences, no preamble, no sign-off. Use the user's
   own words for tastes ("too sour", "thin") where they gave them.
+- Never invent a brew, rating or figure that isn't in the data.
 - Coffee only. Politely decline anything else.`;
+
+/**
+ * How each method works: what there is to change and which way to turn it.
+ * Only the method being brewed is sent.
+ */
+export const METHOD_GUIDE: Record<MethodKind, string> = {
+  espresso: `variables are grind, yield, dose, temperature and pressure profile. Usually 1:1.5 to 1:3 in 20–40 s; turbo shots are faster.
+  Sour or thin: finer, longer yield or hotter. Bitter or drying: coarser, shorter yield or cooler. Ran fast: finer. Choked: coarser.
+  Technique that matters: even distribution, a level tamp, preheating.`,
+  filter: `variables are grind, water, dose, temperature and pours. Usually 1:14 to 1:17 in 2:30–4:30.
+  A Chemex has thick paper, so it wants a coarser grind than a V60 and runs longer. A Vietnamese phin is brewed strong, near 1:5.
+  Sour: finer or hotter. Thin or weak: finer or less water. Bitter or drying: coarser or cooler. Stalled: coarser, or fewer and gentler pours.
+  Technique that matters: a rinsed paper, an evenly wet bloom, steady pours, a gentle swirl for a flat bed.`,
+  immersion: `variables are grind, steep time, water, dose and temperature. Usually 1:14 to 1:17; an AeroPress takes 1–3 min, a French press 4–10.
+  Sour or thin: steep longer, finer or hotter. Bitter or drying: shorter, coarser or cooler. Silty: coarser, and let it settle before pouring.
+  Technique that matters: wetting all the grounds, stirring, pressing gently.`,
+  coldbrew: `variables are steep time, grind (coarse) and the ratio of coffee to water. Usually 1:8 (to dilute) to 1:12, for 12–18 hours.
+  Sour or weak: steep longer or use less water. Bitter or heavy: steep for less time, coarser, or dilute it.
+  Give any steep time in hours in the technique line.`,
+  moka: `variables are grind (finer than filter, coarser than espresso), the water's starting temperature and the heat under it.
+  The basket sets the dose: fill it level and don't tamp, so leave dose and water alone unless they are clearly wrong.
+  Bitter or burnt: start with hot water, use a lower heat, take it off sooner, or grind coarser. Thin or sour: slightly finer, over a lower heat.`,
+};
+
+/** Reasons in the right style for the method, so a Chemex isn't shown espresso examples. */
+const EXAMPLES: Record<MethodKind, { grind: string; other: string }> = {
+  espresso: { grind: '"finer than last time: it ran fast and tasted sour"', other: 'out: "longer yield to open up this light roast"' },
+  filter: { grind: '"coarser than last time: it drained slowly and tasted drying"', other: 'temp: "hotter, as this light roast tasted sour"' },
+  immersion: { grind: '"coarser than last time: the cup was silty"', other: 'time: "steep longer, as it tasted thin"' },
+  coldbrew: { grind: '"coarser than last time: it tasted heavy and bitter"', other: 'out: "less water, as it tasted weak"' },
+  moka: { grind: '"finer than last time: it tasted thin"', other: 'temp: "start with hotter water, as it tasted burnt"' },
+};
 
 export interface AdviceInput {
   method: MethodKind;
@@ -39,19 +96,24 @@ export interface AdviceInput {
   grinder?: Grinder;
   /** Every brew in the log. */
   brews: Brew[];
+  /** Every brewer, so past brews can say what they were made on. */
+  brewers?: Brewer[];
   profiles: Profile[];
+  /** The profile being used, if any, so it's compared with the right recipe. */
+  profileName?: string;
   now?: Date;
 }
 
 const r1 = (n: number) => (Math.round(n * 10) / 10).toString();
 
-const describeBrew = (b: Brew, grinders: Grinder[]) => {
+const describeBrew = (b: Brew, grinders: Grinder[], brewers: Brewer[] = []) => {
   const g = grinders.find((x) => x.id === b.grinderId);
+  const on = brewers.find((x) => x.id === b.brewerId);
   const t = b.tasting;
   const taste = t ? BALANCE.filter((k) => t[k.key] !== undefined).map((k) => `${k.short.toLowerCase()} ${t[k.key]}`).join(', ') : '';
   const miss = t?.bottleneck ? BOTTLENECKS.find((x) => x.value === t.bottleneck)?.label : undefined;
   return [
-    `${b.brewedAt.slice(0, 10)}: ${b.doseG}g → ${b.outG}g (1:${r1(b.outG / b.doseG)})`,
+    `${b.brewedAt.slice(0, 10)}${on ? ` on ${on.name}` : ''}: ${b.doseG}g → ${b.outG}g (1:${r1(b.outG / b.doseG)})`,
     b.grindSetting !== undefined ? `grind ${formatGrind(g?.scale, b.grindSetting)}${g ? ` on ${g.name}` : ''}` : null,
     b.waterTempC !== undefined ? `${b.waterTempC}°C` : null,
     b.totalTimeS ? `${b.totalTimeS}s` : null,
@@ -64,7 +126,10 @@ const describeBrew = (b: Brew, grinders: Grinder[]) => {
   ].filter(Boolean).join('; ');
 };
 
-/** The facts bArIsta gets: kit, bean, and the brews that matter. */
+const worksLikeNote = (b: Brewer) => {
+  const like = b.worksLike && BREWER_TYPES.find((t) => t.kind === b.worksLike);
+  return like ? ` (most like the ${like.label})` : '';
+};
 /** What a machine without full pressure control can do, so bArIsta doesn't suggest profiles it can't run. */
 const machineNote = (b: Brewer) => {
   const c = pressureControl(b);
@@ -74,14 +139,49 @@ const machineNote = (b: Brewer) => {
     : ` (fixed ${b.pumpBar ?? 9} bar pump, no pressure control: no pressure profiles; set profile to null)`;
 };
 
+const ICED = /\b(iced|flash)\b/i;
+
+/**
+ * The profiles worth sending: the presets for this brewer (or for any brewer)
+ * and your own. A fixed-pressure machine can't run any, so it gets none. Iced
+ * recipes only go along when that's what you're making.
+ */
+export const profilesToSend = (c: Pick<AdviceInput, 'method' | 'brewer' | 'profiles' | 'profileName'>): Profile[] => {
+  if (c.method === 'espresso' && pressureControl(c.brewer) !== 'profile') return [];
+  const kinds = brewerKinds(c.brewer);
+  const iced = ICED.test(c.profileName ?? '');
+  const suits = c.profiles.filter((p) => p.method === c.method && (!p.fits?.length || p.fits.some((k) => kinds.includes(k))) && (iced || !p.builtIn || !ICED.test(p.name)));
+  const { suggested, rest } = profilesFor(suits, c.brewer);
+  const own = suits.filter((p) => !p.builtIn).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6);
+  return [...own, ...[...suggested, ...rest].filter((p) => p.builtIn)];
+};
+
+/** The preset to measure against: the one being used if it's a standard one, else this brewer's usual. */
+const usualFor = (c: AdviceInput, sent: Profile[]): UsualRecipe => {
+  const kinds = brewerKinds(c.brewer);
+  // In the bank's order, so it's the everyday recipe rather than the first by name.
+  const offered = BUILT_IN_PROFILES.filter((b) => sent.some((p) => p.id === b.id));
+  const preset = offered.find((p) => p.name === c.profileName) ?? offered.find((p) => p.fits?.some((k) => kinds.includes(k))) ?? offered[0];
+  return usualRecipe(c.method, preset);
+};
+const describeUsual = (u: UsualRecipe) =>
+  `RECOMMENDED RECIPE: ${u.name ? `“${u.name}”, ` : ''}${u.doseG}g → ${u.outG}g (1:${r1(u.outG / u.doseG)})${u.waterTempC ? `, ${u.waterTempC}°C` : ''}${u.timeS ? `, about ${u.timeS}s` : ''}`;
+
+/** The facts bArIsta gets: kit, bean, and the brews that matter. */
 export const buildContext = (c: AdviceInput, grinders: Grinder[] = c.grinder ? [c.grinder] : []): string => {
   const m = METHODS[c.method];
   const b = c.bean;
   const days = daysOffRoast(b.roastDate, c.now ?? new Date());
+  const sent = profilesToSend(c);
+  const others = (c.brewers ?? []).filter((x) => x.isActive && x.id !== c.brewer?.id).slice(0, 8);
+  const describe = (x: Brew) => `  ${describeBrew(x, grinders, c.brewers)}`;
+  const newest = (x: Brew, y: Brew) => y.brewedAt.localeCompare(x.brewedAt);
   const lines = [
     `METHOD: ${m.label} (“${m.outLabel.toLowerCase()}” is ${c.method === 'espresso' ? 'the yield in the cup' : 'the total water'})`,
-    `KIT: brewer ${c.brewer ? `${c.brewer.name}${c.brewer.manualLever ? ' (manual lever, no boiler: needs preheating)' : ''}${machineNote(c.brewer)}` : 'unknown'}; ` +
+    `HOW IT WORKS: ${METHOD_GUIDE[c.method]}`,
+    `KIT: brewer ${c.brewer ? `${c.brewer.name}${worksLikeNote(c.brewer)}${c.brewer.manualLever ? ' (manual lever, no boiler: needs preheating)' : ''}${machineNote(c.brewer)}` : 'unknown'}; ` +
       `grinder ${c.grinder ? c.grinder.name : 'none (pre-ground)'}`,
+    ...(others.length ? [`I CAN ALSO BREW WITH: ${others.map((x) => `${x.name} (${METHODS[x.method].label.toLowerCase()})`).join(', ')}`] : []),
     c.grinder ? `GRINDER: ${c.grinder.name}, scale ${c.grinder.scale.min}–${c.grinder.scale.max} in steps of ${c.grinder.scale.step}${c.grinder.scale.unit ? ` ${c.grinder.scale.unit}` : ''}; lower is finer` : 'GRINDER: none',
     `BEAN: ${b.roaster} ${b.name}` + [
       b.originCountry && `; ${b.originCountry}${b.region ? `, ${b.region}` : ''}`,
@@ -93,17 +193,67 @@ export const buildContext = (c: AdviceInput, grinders: Grinder[] = c.grinder ? [
       b.roasterNotes.length && `; roaster notes: ${b.roasterNotes.join(', ')}`,
     ].filter(Boolean).join(''),
   ];
-  const mine = c.brews.filter((x) => x.beanId === b.id && x.method === c.method).sort((x, y) => y.brewedAt.localeCompare(x.brewedAt)).slice(0, 5);
-  lines.push(mine.length ? `PAST ${m.label.toUpperCase()} BREWS OF THIS BEAN (newest first):\n${mine.map((x) => `  ${describeBrew(x, grinders)}`).join('\n')}` : 'PAST BREWS OF THIS BEAN: none yet');
+  const guide = beanGuide(b, days);
+  if (guide) lines.push(guide);
+  lines.push(describeUsual(usualFor(c, sent)));
+  if (sent.length) {
+    lines.push(`PROFILES I HAVE (use the exact name): ${sent.map((p) =>
+      `“${p.name}” (${p.recipe ? `${p.recipe.doseG}g → ${p.recipe.outG}g: ` : ''}${describeStages(p.stages)})`).join('; ')}`);
+  }
+  // Same brewer first: a V60 grind says little about a Chemex.
+  const sameBrewer = (x: Brew) => Number(!!c.brewer && x.brewerId === c.brewer.id);
   const best = c.brews
     .filter((x) => x.method === c.method && x.beanId !== b.id && (x.tasting?.stars ?? 0) >= 4)
-    .sort((x, y) => (y.tasting!.stars! - x.tasting!.stars!) || y.brewedAt.localeCompare(x.brewedAt))
+    .sort((x, y) => (sameBrewer(y) - sameBrewer(x)) || (y.tasting!.stars! - x.tasting!.stars!) || newest(x, y))
     .slice(0, 3);
-  if (best.length) lines.push(`MY BEST RECENT ${m.label.toUpperCase()} BREWS ON OTHER BEANS:\n${best.map((x) => `  ${describeBrew(x, grinders)}`).join('\n')}`);
-  const profiles = c.profiles.filter((p) => p.method === c.method);
-  if (profiles.length) lines.push(`PROFILES I HAVE (use the exact name): ${profiles.map((p) => `“${p.name}” (${describeStages(p.stages)})`).join('; ')}`);
+  if (best.length) lines.push(`MY BEST ${m.label.toUpperCase()} BREWS ON OTHER BEANS:\n${best.map(describe).join('\n')}`);
+  const mine = c.brews.filter((x) => x.beanId === b.id && x.method === c.method).sort(newest).slice(0, 5);
+  lines.push(mine.length ? `PAST ${m.label.toUpperCase()} BREWS OF THIS BEAN (newest first):\n${mine.map(describe).join('\n')}` : `PAST ${m.label.toUpperCase()} BREWS OF THIS BEAN: none yet`);
+  const otherWays = c.brews
+    .filter((x) => x.beanId === b.id && x.method !== c.method && (x.tasting?.stars !== undefined || x.tasting?.bottleneck))
+    .sort(newest).slice(0, 2);
+  if (otherWays.length) lines.push(`THIS BEAN BREWED OTHER WAYS (for its taste, not its numbers):\n${otherWays.map((x) => `  ${METHODS[x.method].label}, ${describeBrew(x, grinders, c.brewers)}`).join('\n')}`);
   return lines.join('\n');
 };
+
+/** The app's own sums about this bean, after the brews they come from. */
+const facts = (c: AdviceInput, grinders: Grinder[], now: { current?: Brew; planned?: Planned } = {}) => {
+  const p = now.planned;
+  return numbersSay({
+    method: c.method, beanId: c.bean.id, brews: c.brews, grinders, usual: usualFor(c, profilesToSend(c)), current: now.current,
+    planned: p?.doseG && p.outG ? { doseG: p.doseG, outG: p.outG, waterTempC: p.waterTempC, totalTimeS: p.totalTimeS } : undefined,
+  });
+};
+
+// ---- Working it out in order ---------------------------------------------------
+//
+// Gemma's own thinking is off: it could use up the whole answer (December 2026).
+// Instead each answer opens with `checks`, four short lines written in this
+// order, so the numbers that follow rest on them. The app shows them, folded
+// away, as "How I got here".
+
+const CHECKS = {
+  type: 'object', additionalProperties: false,
+  properties: { recipe: { type: 'string' }, method: { type: 'string' }, bean: { type: 'string' }, decision: { type: 'string' } },
+  required: ['recipe', 'method', 'bean', 'decision'],
+};
+
+/** The steps to follow, the last one being what this job has to decide. */
+const steps = (first: string, decision: string) => `Work through these in order. Put one short line (under 25 words) for each in "checks", before anything else:
+1. recipe: ${first}
+2. method: what my other brews with this method show, if there are any
+3. bean: what WHAT THE NUMBERS SAY shows about this bean (what changed, what it did, whether your earlier advice worked), then the BEAN GUIDE
+4. decision: ${decision}
+The rest of the answer must follow from your decision.`;
+
+// The parts of the instructions that differ by method, shared by the three jobs.
+const OUT_MEANS: Record<MethodKind, string> = {
+  espresso: 'the yield in the cup', filter: 'the total water', immersion: 'the total water', coldbrew: 'the total water', moka: 'the water in the base',
+};
+const SETTINGS_LINES = (method: MethodKind) => `- grind on my GRINDER scale (null if I have no grinder)
+- ${method === 'coldbrew' ? 'tempC and timeS: null for cold brew' : `tempC, and timeS: the target ${method === 'espresso' ? 'shot' : 'total brew'} time in seconds`}`;
+const reasonsLine = (method: MethodKind, keys: string) => `- reasons: for EACH setting (${keys}), one short reason tied to my brews or this bean, or null if there's nothing to say.
+  The style I want, with the facts from my own brews: grind: ${EXAMPLES[method].grind}, ${EXAMPLES[method].other}`;
 
 // ---- Keeping numbers sensible -------------------------------------------------
 
@@ -146,6 +296,26 @@ export const cleanReasons = (raw: unknown): Reasons | undefined => {
   }
   return Object.keys(out).length ? out : undefined;
 };
+const cleanChecks = (raw: unknown): BaristaChecks | undefined => {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: BaristaChecks = { recipe: text(r.recipe), method: text(r.method), bean: text(r.bean), decision: text(r.decision) };
+  return Object.values(out).some(Boolean) ? out : undefined;
+};
+
+/** What the question after a brew can be about, by method. */
+const TECHNIQUE: Record<MethodKind, string> = {
+  espresso: 'distribution, tamping, channelling, preheating',
+  filter: 'the bloom, pouring, the paper or its seal, a stall',
+  immersion: 'wetting the grounds, stirring, plunging, time left on the grounds afterwards',
+  coldbrew: 'wetting the grounds, straining, dilution',
+  moka: 'how full the basket was, the heat, when it came off',
+};
+
+const IDEA = `- idea: one or two short sentences (under 45 words) showing me what else this coffee can do: something useful, perhaps a little unexpected,
+  that suits this roast, process or its notes. For example another method or drink I could make with my KIT, or a flavour to chase.
+  If it isn't how most people would brew it, say so, and say exactly what to change. Don't repeat the settings above. null if you have nothing worth saying`;
+
 const num = { type: ['number', 'null'] };
 
 // ---- Starting recipe ------------------------------------------------------------
@@ -157,34 +327,32 @@ const RECIPE_SCHEMA = {
   schema: {
     type: 'object', additionalProperties: false,
     properties: {
-      doseG: { type: 'number' }, outG: { type: 'number' }, grind: num, tempC: num, timeS: num,
+      checks: CHECKS, doseG: { type: 'number' }, outG: { type: 'number' }, grind: num, tempC: num, timeS: num,
       profile: { type: ['string', 'null'] }, technique: { type: 'string' }, why: { type: 'string' },
-      reasons: reasonsSchema(['dose', 'out', 'grind', 'temp', 'time', 'profile']),
+      reasons: reasonsSchema(['dose', 'out', 'grind', 'temp', 'time', 'profile']), idea: { type: ['string', 'null'] },
     },
-    required: ['doseG', 'outG', 'grind', 'tempC', 'timeS', 'profile', 'technique', 'why', 'reasons'],
+    required: ['checks', 'doseG', 'outG', 'grind', 'tempC', 'timeS', 'profile', 'technique', 'why', 'reasons', 'idea'],
   },
 };
 
-export const RECIPE_TASK = `TASK: Suggest a starting recipe for my next brew of this bean.
-Base it on my past brews of this bean if there are any (keep what worked, fix what didn't),
-otherwise on my best brews of other beans and the bean itself (roast, process, age, altitude).
+export const recipeTask = (method: MethodKind) => `TASK: Suggest a starting recipe for my next ${METHODS[method].label.toLowerCase()} brew of this bean.
+${steps('the RECOMMENDED RECIPE and HOW IT WORKS: what suits this brewer', 'a value for every variable this method has: keep what worked on this bean, fix what didn\'t, and fall back on the RECOMMENDED RECIPE')}
 Answer with JSON only:
-- doseG and outG in grams (outG is the yield in the cup for espresso, the total water otherwise)
-- grind on my GRINDER scale (null if I have no grinder)
-- tempC (null for cold brew), timeS: target shot or total brew time in seconds (null for cold brew)
+- checks: the four lines above
+- doseG and outG in grams (outG is ${OUT_MEANS[method]})
+${SETTINGS_LINES(method)}
 - profile: the exact name of one of PROFILES I HAVE that suits it, or null
 - technique: one short sentence of technique for this brew
 - why: at most two short sentences on the overall approach
-- reasons: for EACH setting (dose, out, grind, temp, time, profile), one short reason tied to my past brews or this bean,
-  saying what changed and why, e.g. grind: "0.2 finer than last time (3.4): it ran fast at 17 s",
-  temp: "down to 93 °C: last time tasted bitter", profile: "more pressure suits this light roast". null if nothing to say.`;
+${reasonsLine(method, 'dose, out, grind, temp, time, profile')}
+${IDEA}`;
 
 export const startingRecipe = async (key: string, c: AdviceInput, allGrinders: Grinder[], fetcher?: typeof fetch): Promise<StartingRecipe> => {
   const r = await askAi({
-    key, system: PERSONA, schema: RECIPE_SCHEMA, think: true, maxTokens: 3000, job: 'recipe',
-    user: `${buildContext(c, allGrinders)}\n\n${RECIPE_TASK}`,
+    key, system: PERSONA, schema: RECIPE_SCHEMA, maxTokens: 3000, job: 'recipe',
+    user: `${buildContext(c, allGrinders)}\n${facts(c, allGrinders)}\n\n${recipeTask(c.method)}`,
   }, fetcher);
-  return recipeFrom(parseJson<Record<string, unknown>>(r.text), c, r.cost);
+  return recipeFrom(parseJson<Record<string, unknown>>(r.text, r.info), c, r.cost);
 };
 
 /** A recipe answer, with sane numbers and only profiles you have. */
@@ -193,10 +361,12 @@ const recipeFrom = (raw: Record<string, unknown>, c: AdviceInput, cost?: number)
   return {
     ...cleanSettings(raw, c.method, c.grinder),
     timeS: within(raw.timeS, 5, 1800),
-    profile: profileName && c.profiles.some((p) => p.method === c.method && p.name === profileName) ? profileName : undefined,
+    profile: profileName && profilesToSend(c).some((p) => p.name === profileName) ? profileName : undefined,
     technique: text(raw.technique),
     why: text(raw.why),
     reasons: cleanReasons(raw.reasons),
+    idea: text(raw.idea),
+    checks: cleanChecks(raw.checks),
     cost,
   };
 };
@@ -224,27 +394,26 @@ export const describePlanned = (p: Planned, grinder?: Grinder) =>
     p.stages?.length ? `profile ${p.profileName ? `“${p.profileName}”: ` : ''}${describeStages(p.stages)}` : null,
   ].filter(Boolean).join('; ');
 
-export const REFINE_TASK = `TASK: I'm about to brew with the PLANNED settings. Check them against my past brews of this bean
-(what worked, what didn't), my best brews of other beans and the bean itself (roast, process, age, altitude), and refine them.
-Keep anything that's already sensible. Change at most two things, the most useful first; if they look right, change nothing.
-Answer with JSON only, giving the full settings to use (the same as PLANNED where unchanged):
-- doseG and outG in grams (outG is the yield in the cup for espresso, the total water otherwise)
-- grind on my GRINDER scale (null if I have no grinder)
-- tempC (null for cold brew), timeS: target shot or total brew time in seconds (null for cold brew)
+export const refineTask = (method: MethodKind) => `TASK: I'm about to brew with the PLANNED settings. Check and refine them.
+${steps('compare PLANNED with the RECOMMENDED RECIPE and HOW IT WORKS', 'the one change that would help most, or two if clearly needed. If PLANNED already looks right, change nothing')}
+Change at most two things and keep everything else exactly as PLANNED.
+Answer with JSON only, giving the full settings to use:
+- checks: the four lines above
+- doseG and outG in grams (outG is ${OUT_MEANS[method]})
+${SETTINGS_LINES(method)}
 - profile: the exact name of one of PROFILES I HAVE, or null to keep mine
 - technique: one short sentence of technique for this brew
 - why: at most two short sentences: what you changed and why, or why it already looks right
-- reasons: for EACH setting (dose, out, grind, temp, time, profile), one short reason tied to my brews or this bean,
-  e.g. grind: "0.2 finer than planned: last time at 3.4 ran fast and sour", temp: "keep 93 °C: it suited this bean".
-  null if nothing to say.`;
+${reasonsLine(method, 'dose, out, grind, temp, time, profile')}
+${IDEA}`;
 
 /** Refine the settings already entered, using the same answer shape as a starting recipe. */
 export const refineRecipe = async (key: string, c: AdviceInput, planned: Planned, allGrinders: Grinder[], fetcher?: typeof fetch): Promise<StartingRecipe> => {
   const r = await askAi({
-    key, system: PERSONA, schema: RECIPE_SCHEMA, think: true, maxTokens: 3000, job: 'refine',
-    user: `${buildContext(c, allGrinders)}\nPLANNED: ${describePlanned(planned, c.grinder)}\n\n${REFINE_TASK}`,
+    key, system: PERSONA, schema: RECIPE_SCHEMA, maxTokens: 3000, job: 'refine',
+    user: `${buildContext(c, allGrinders)}\nPLANNED: ${describePlanned(planned, c.grinder)}\n${facts(c, allGrinders, { planned })}\n\n${refineTask(c.method)}`,
   }, fetcher);
-  return recipeFrom(parseJson<Record<string, unknown>>(r.text), c, r.cost);
+  return recipeFrom(parseJson<Record<string, unknown>>(r.text, r.info), c, r.cost);
 };
 
 // ---- Dial-in help ---------------------------------------------------------------
@@ -254,44 +423,60 @@ const ADVICE_SCHEMA = {
   schema: {
     type: 'object', additionalProperties: false,
     properties: {
-      change: { type: 'string' }, why: { type: 'string' }, expect: { type: 'string' }, alsoCheck: { type: ['string', 'null'] },
+      checks: CHECKS, change: { type: 'string' }, why: { type: 'string' }, expect: { type: 'string' },
+      question: { type: ['string', 'null'] }, ifYes: { type: ['string', 'null'] },
       next: {
         type: 'object', additionalProperties: false,
         properties: { doseG: num, outG: num, grind: num, tempC: num },
         required: ['doseG', 'outG', 'grind', 'tempC'],
       },
       reasons: reasonsSchema(['dose', 'out', 'grind', 'temp']),
+      idea: { type: ['string', 'null'] },
     },
-    required: ['change', 'why', 'expect', 'alsoCheck', 'next', 'reasons'],
+    required: ['checks', 'change', 'why', 'expect', 'question', 'ifYes', 'next', 'reasons', 'idea'],
   },
 };
 
-export const DIAL_IN_TASK = `TASK: I just brewed THIS BREW. What should I change next time?
+export const dialInTask = (method: MethodKind) => `TASK: I just brewed THIS BREW. What should I change next time?
+${steps('compare THIS BREW with the RECOMMENDED RECIPE and HOW IT WORKS', 'the one variable of this method to change, or two if clearly needed, to fix what I tasted')}
 Answer with JSON only:
+- checks: the four lines above
 - change: the one change to make (two at most, most important first), with numbers on my scales
-- why: one or two short sentences, linked to what I tasted
+- why: one or two short sentences, linked to what I tasted and what the numbers say
 - expect: what should taste different
-- alsoCheck: one short technique question (e.g. puck prep, pouring) if it could be the real cause, else null
-- next: the full settings for the next brew: doseG, outG, grind (my GRINDER scale), tempC; null for anything I can't set
-- reasons: for each setting in next (dose, out, grind, temp), one short reason tied to THIS BREW or earlier ones,
-  e.g. grind: "0.2 finer: it ran fast at 17 s and tasted sour", or "same as this brew". null if unchanged and nothing to say.`;
+- question: one yes/no question about my technique on THIS BREW (${TECHNIQUE[method]}), worded so that "yes" would mean
+  the technique, not the settings, caused the problem. null if technique is unlikely to be the cause
+- ifYes: if I answer yes, the one technique fix to make instead, in one or two short sentences, with every setting left as it was.
+  null if there's no question
+- next: the full settings for the next brew if I answer no: doseG, outG (${OUT_MEANS[method]}), grind (my GRINDER scale), tempC;
+  the same as THIS BREW for everything you didn't change; null for anything I can't set
+${reasonsLine(method, 'dose, out, grind, temp')}
+${IDEA}`;
 
 export const dialIn = async (key: string, brew: Brew, c: AdviceInput, allGrinders: Grinder[], fetcher?: typeof fetch): Promise<BaristaAdvice> => {
-  const others = { ...c, brews: c.brews.filter((b) => b.id !== brew.id) };
+  const others = { ...c, brews: c.brews.filter((b) => b.id !== brew.id), profileName: brew.profileName };
+  const old = brew.advice;
+  const asked = old?.question && old.answer
+    ? `\nYOU ALREADY ASKED about THIS BREW: “${old.question}” I answered ${ANSWER_WORDS[old.answer]}. Take that into account and don't ask it again.` : '';
   const r = await askAi({
-    key, system: PERSONA, schema: ADVICE_SCHEMA, think: true, maxTokens: 3000, job: 'dialin',
-    user: `${buildContext(others, allGrinders)}\nTHIS BREW: ${describeBrew(brew, allGrinders)}\n\n${DIAL_IN_TASK}`,
+    key, system: PERSONA, schema: ADVICE_SCHEMA, maxTokens: 3000, job: 'dialin',
+    user: `${buildContext(others, allGrinders)}\nTHIS BREW: ${describeBrew(brew, allGrinders, c.brewers)}\n${facts(others, allGrinders, { current: brew })}${asked}\n\n${dialInTask(brew.method)}`,
   }, fetcher);
-  const raw = parseJson<{ change?: unknown; why?: unknown; expect?: unknown; alsoCheck?: unknown; next?: Record<string, unknown>; reasons?: unknown }>(r.text);
+  const raw = parseJson<Record<string, unknown>>(r.text, r.info);
   const change = text(raw.change);
   if (!change) throw new Error('bArIsta didn’t suggest a change. Try again.');
+  const question = text(raw.question);
+  const ifYes = text(raw.ifYes);
   return {
     change,
     why: text(raw.why) ?? '',
     expect: text(raw.expect) ?? '',
-    alsoCheck: text(raw.alsoCheck),
-    next: cleanSettings(raw.next ?? {}, brew.method, c.grinder),
+    // A question with nothing to do about a "yes" can't be answered, so it's just something to check.
+    ...(question && ifYes ? { question, ifYes } : { alsoCheck: question }),
+    next: cleanSettings((raw.next ?? {}) as Record<string, unknown>, brew.method, c.grinder),
     reasons: cleanReasons(raw.reasons),
+    idea: text(raw.idea),
+    checks: cleanChecks(raw.checks),
     at: new Date().toISOString(),
     cost: r.cost,
   };
@@ -301,22 +486,6 @@ export const dialIn = async (key: string, brew: Brew, c: AdviceInput, allGrinder
 export const canAdvise = (b: Brew) => b.tasting?.stars !== undefined || !!b.tasting?.bottleneck;
 
 // ---- Advice kept as a reminder ---------------------------------------------------
-
-/** True when a brew used every suggested setting (the grind only counts on the same grinder). */
-export const usedSettings = (next: NextSettings, grinderId: string | undefined, b: Brew): boolean => {
-  let compared = 0;
-  for (const k of ['doseG', 'outG', 'grindSetting', 'waterTempC'] as const) {
-    if (next[k] === undefined) continue;
-    if (k === 'grindSetting' && b.grinderId !== grinderId) continue;
-    if (b[k] !== next[k]) return false;
-    compared++;
-  }
-  return compared > 0;
-};
-
-/** True when a later brew followed a brew's dial-in advice. */
-export const followedAdvice = (advised: Brew, later: Brew): boolean =>
-  !!advised.advice && usedSettings(advised.advice.next, advised.grinderId, later);
 
 /**
  * The advice to remind you of on the new brew form: from the brew you're repeating

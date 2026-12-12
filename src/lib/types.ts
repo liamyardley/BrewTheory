@@ -39,6 +39,8 @@ export interface Brewer {
   method: MethodKind;
   /** A lever or other machine with no boiler, which needs preheating (Flair, Robot…). */
   manualLever?: boolean;
+  /** For a brewer the app doesn't know by name: the one it's most like (a BREWER_TYPES kind). */
+  worksLike?: string;
   /**
    * Espresso only: how much control the machine gives over pressure. Unset means
    * full profiling (levers, paddles). Many machines only allow a pre-infusion
@@ -175,8 +177,14 @@ export interface BaristaRecipe extends NextSettings {
   profile?: string;
   technique?: string;
   why?: string;
+  /** Something else this coffee could do, beyond the recipe. */
+  idea?: string;
+  checks?: BaristaChecks;
   cost?: number;
 }
+
+/** How bArIsta got to its answer, one short line per step, shown folded. */
+export interface BaristaChecks { recipe?: string; method?: string; bean?: string; decision?: string }
 
 /** A starting recipe or refine, saved on the bean. */
 export interface SavedRecipe {
@@ -195,8 +203,16 @@ export interface BaristaAdvice {
   why: string;
   /** What should taste different. */
   expect: string;
-  /** A technique question, e.g. about puck prep. */
+  /** A technique question, e.g. about puck prep (older advice, or one with no fix to offer). */
   alsoCheck?: string;
+  /** A yes/no question whose "yes" means technique was the cause… */
+  question?: string;
+  /** …and the fix to make then, instead of `change`. */
+  ifYes?: string;
+  answer?: 'yes' | 'no' | 'unsure';
+  /** Something else this coffee could do. */
+  idea?: string;
+  checks?: BaristaChecks;
   next: NextSettings;
   /** Why each next setting, e.g. grind: "a step finer: it ran fast at 17 s". */
   reasons?: Reasons;

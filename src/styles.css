@@ -476,6 +476,10 @@ details.cafe-card > summary .chev { transition: transform 0.15s; color: var(--mu
 .barista-panel > .tip-line + .scan-card, .barista-panel > .scan-card + .scan-card { border-top: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); margin-top: 8px; padding-top: 10px; }
 .barista-panel .tip-who { display: none; }
 .barista-panel .tip-line .icon-btn { margin-top: -6px; }
+.barista-question { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); }
+.barista-idea { padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); }
+.how-got-here summary { cursor: pointer; padding: 4px 0; }
+.how-got-here .reason-list { margin-top: 4px; }
 .barista-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 /* Latte pills: a step deeper than the panel in light mode; the dark surface in dark mode. */
 .barista-buttons .btn { width: 100%; justify-content: center; gap: 6px; min-height: 44px; padding: 0 8px; white-space: nowrap; border-radius: 999px;

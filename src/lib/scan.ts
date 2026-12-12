@@ -15,6 +15,8 @@ export interface AiReply {
   citations: Citation[];
   /** Dollars, when OpenRouter reports it. */
   cost?: number;
+  /** Tokens used and who answered, to quote if the answer turns out unusable. */
+  info?: string;
 }
 
 type Content = string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[];
@@ -27,15 +29,17 @@ export interface AiRequest {
   schema?: { name: string; schema: object };
   /** Search the web first (OpenRouter's web plugin, Exa). */
   web?: boolean;
-  /** Let the model think before answering (the thinking isn't sent back). */
-  think?: boolean;
   /** Which job this is, for the monthly spend tally in Settings. */
   job?: AiJob;
+  /** Room for the first try; a cut-off answer gets RETRY_ROOM times this once. */
   maxTokens?: number;
 }
 
+/** Why an answer couldn't be used, so each case gets its own message. */
+export type AiFailure = 'offline' | 'http' | 'provider' | 'blocked' | 'cut-off' | 'empty' | 'malformed';
+
 export class AiError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); }
+  constructor(message: string, readonly status?: number, readonly kind?: AiFailure) { super(message); }
 }
 
 const explain = (status: number, detail: string) => {
@@ -47,21 +51,50 @@ const explain = (status: number, detail: string) => {
   return `bArIsta couldn’t answer (${status})${detail ? `: ${detail}` : ''}.`;
 };
 
+interface ProviderError { code?: number | string; message?: string }
+interface Completion {
+  provider?: string;
+  /** OpenRouter can report a failure inside a 200 reply, here or on the choice. */
+  error?: ProviderError;
+  choices?: {
+    finish_reason?: string | null;
+    error?: ProviderError;
+    message?: { content?: string | null; annotations?: { type?: string; url_citation?: { url: string; title?: string } }[] };
+  }[];
+  usage?: { cost?: number; completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } };
+}
+
+/** "3,000 tokens, 2,950 of them thinking, Novita": what to quote when an answer goes wrong. */
+const diagnose = (j: Completion) => {
+  const n = (v: number) => v.toLocaleString('en-GB');
+  const used = j.usage?.completion_tokens;
+  const thought = j.usage?.completion_tokens_details?.reasoning_tokens;
+  return [
+    used !== undefined ? `${n(used)} tokens` : null,
+    thought ? `${n(thought)} of them thinking` : null,
+    j.provider ?? null,
+  ].filter(Boolean).join(', ');
+};
+const withInfo = (message: string, info?: string) => (info ? `${message} (${info})` : message);
+
+/** How much more room a cut-off answer gets on its one retry. */
+export const RETRY_ROOM = 3;
+
 /**
  * One chat request. Only providers that don't keep prompts are used. If no
  * provider offers strict JSON for the request, it's retried once without it
- * (the prompts ask for JSON anyway).
+ * (the prompts ask for JSON anyway). An answer that comes back empty or cut
+ * off is asked for once more with three times the room.
  */
 export const askAi = async (req: AiRequest, fetcher: typeof fetch = fetch): Promise<AiReply> => {
-  const send = async (strict: boolean) => {
+  const send = async (strict: boolean, maxTokens: number) => {
     const body = {
       model: MODEL,
       messages: [{ role: 'system', content: req.system }, { role: 'user', content: req.user }],
-      max_tokens: req.maxTokens ?? 1200,
+      max_tokens: maxTokens,
       temperature: 0.2,
       ...(req.schema && strict ? { response_format: { type: 'json_schema', json_schema: { name: req.schema.name, strict: true, schema: req.schema.schema } } } : {}),
       ...(req.web ? { plugins: [{ id: 'web', engine: 'exa', max_results: 5 }] } : {}),
-      ...(req.think ? { reasoning: { enabled: true, exclude: true } } : {}),
       provider: { data_collection: 'deny', ...(req.schema && strict ? { require_parameters: true } : {}) },
       usage: { include: true },
     };
@@ -72,39 +105,69 @@ export const askAi = async (req: AiRequest, fetcher: typeof fetch = fetch): Prom
         body: JSON.stringify(body),
       });
     } catch {
-      throw new AiError('Couldn’t reach OpenRouter. bArIsta needs a connection.');
+      throw new AiError('Couldn’t reach OpenRouter. bArIsta needs a connection.', undefined, 'offline');
     }
   };
 
-  let res = await send(true);
-  if (res.status === 404 && req.schema) res = await send(false);
-  if (!res.ok) {
-    let detail = '';
-    try { detail = ((await res.json()) as { error?: { message?: string } }).error?.message ?? ''; } catch { /* not JSON */ }
-    throw new AiError(explain(res.status, detail), res.status);
-  }
-  const j = (await res.json()) as {
-    choices?: { message?: { content?: string; annotations?: { type?: string; url_citation?: { url: string; title?: string } }[] } }[];
-    usage?: { cost?: number };
+  let strict = true;
+  let cost: number | undefined;
+  const attempt = async (maxTokens: number): Promise<Completion> => {
+    let res = await send(strict, maxTokens);
+    if (res.status === 404 && req.schema && strict) {
+      strict = false;
+      res = await send(strict, maxTokens);
+    }
+    if (!res.ok) {
+      let detail = '';
+      try { detail = ((await res.json()) as Completion).error?.message ?? ''; } catch { /* not JSON */ }
+      throw new AiError(explain(res.status, detail), res.status, 'http');
+    }
+    let j: Completion;
+    try { j = (await res.json()) as Completion; } catch {
+      throw new AiError('The connection dropped before bArIsta finished answering. Try again.', undefined, 'offline');
+    }
+    // Failed answers are billed too, so every attempt counts.
+    recordSpend(req.job ?? 'other', j.usage?.cost);
+    if (j.usage?.cost !== undefined) cost = (cost ?? 0) + j.usage.cost;
+    const choice = j.choices?.[0];
+    const failed = j.error ?? choice?.error;
+    if (failed || choice?.finish_reason === 'error') {
+      throw new AiError(withInfo(`The AI provider had a problem${failed?.message ? `: ${failed.message}` : ''}. Try again.`, diagnose(j)), undefined, 'provider');
+    }
+    if (choice?.finish_reason === 'content_filter') {
+      throw new AiError(withInfo('The AI provider’s safety filter blocked this answer.', diagnose(j)), undefined, 'blocked');
+    }
+    return j;
   };
-  const msg = j.choices?.[0]?.message;
-  recordSpend(req.job ?? 'other', j.usage?.cost);
+  const problem = (j: Completion): 'cut-off' | 'empty' | null =>
+    j.choices?.[0]?.finish_reason === 'length' ? 'cut-off' : !j.choices?.[0]?.message?.content?.trim() ? 'empty' : null;
+
+  const room = req.maxTokens ?? 1200;
+  let j = await attempt(room);
+  if (problem(j)) j = await attempt(room * RETRY_ROOM);
+  const still = problem(j);
+  if (still === 'cut-off') throw new AiError(withInfo('bArIsta ran out of room before finishing, even on a longer second try.', diagnose(j)), undefined, still);
+  if (still === 'empty') throw new AiError(withInfo('bArIsta sent back an empty answer, twice. Try again in a minute.', diagnose(j)), undefined, still);
+
+  const msg = j.choices![0].message!;
   return {
-    text: msg?.content ?? '',
-    citations: (msg?.annotations ?? []).filter((a) => a.type === 'url_citation' && a.url_citation?.url).map((a) => ({ url: a.url_citation!.url, title: a.url_citation!.title })),
-    cost: j.usage?.cost,
+    text: msg.content!,
+    citations: (msg.annotations ?? []).filter((a) => a.type === 'url_citation' && a.url_citation?.url).map((a) => ({ url: a.url_citation!.url, title: a.url_citation!.title })),
+    cost,
+    info: diagnose(j),
   };
 };
 
 /** The JSON object in a reply, even if it came wrapped in prose or ``` fences. */
-export const parseJson = <T,>(text: string): T => {
+export const parseJson = <T,>(text: string, info?: string): T => {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new AiError('bArIsta’s answer didn’t make sense. Try again.');
+  const bad = () => new AiError(withInfo('bArIsta answered, but not in the format the app needs. Try again.', info), undefined, 'malformed');
+  if (start < 0 || end <= start) throw bad();
   try {
     return JSON.parse(text.slice(start, end + 1)) as T;
   } catch {
-    throw new AiError('bArIsta’s answer didn’t make sense. Try again.');
+    throw bad();
   }
 };
 
@@ -212,7 +275,7 @@ export const readLabel = async (key: string, photo: string, fetcher?: typeof fet
     key, system: LABEL_PROMPT, schema: LABEL_SCHEMA, maxTokens: 700, job: 'scan',
     user: [{ type: 'text', text: 'Here is the bag.' }, { type: 'image_url', image_url: { url: photo } }],
   }, fetcher);
-  return { facts: cleanFacts(parseJson<Raw>(r.text), { allowDate: true, allowWeight: true }), cost: r.cost };
+  return { facts: cleanFacts(parseJson<Raw>(r.text, r.info), { allowDate: true, allowWeight: true }), cost: r.cost };
 };
 
 const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -226,7 +289,7 @@ export const lookUpBean = async (key: string, q: { roaster: string; name: string
     key, system: PAGE_PROMPT, schema: PAGE_SCHEMA, web: true, maxTokens: 900, job: 'lookup',
     user: `${q.roaster} ${q.name}${q.originCountry ? ` ${q.originCountry}` : ''} coffee`,
   }, fetcher);
-  const raw = parseJson<Raw>(r.text);
+  const raw = parseJson<Raw>(r.text, r.info);
   const url = typeof raw.sourceUrl === 'string' ? raw.sourceUrl.trim() : '';
   const searched = r.citations.map((c) => host(c.url));
   const trusted = raw.found !== false && /^https?:\/\//.test(url) && (!r.citations.length || searched.includes(host(url)));

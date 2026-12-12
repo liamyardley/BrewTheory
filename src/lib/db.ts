@@ -214,6 +214,13 @@ const discoverNotes = async (beanId: string, notes: string[]) => {
 /** Keep bArIsta's dial-in advice with the brew it was about. */
 export const saveAdvice = (brewId: string, advice: BaristaAdvice) => db.brews.update(brewId, { advice, updatedAt: nowIso() });
 
+/** Answer bArIsta's question about a brew. It decides which change the advice comes to. */
+export const answerAdvice = async (brewId: string, answer: NonNullable<BaristaAdvice['answer']>) => {
+  const brew = await db.brews.get(brewId);
+  if (!brew?.advice) return;
+  await db.brews.update(brewId, { advice: { ...brew.advice, answer }, updatedAt: nowIso() });
+};
+
 /** Keep bArIsta's latest starting recipe or refine on the bean, replacing the last one for this method. */
 export const saveBeanRecipe = async (beanId: string, method: MethodKind, saved: SavedRecipe) => {
   const bean = await db.beans.get(beanId);
