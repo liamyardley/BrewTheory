@@ -35,7 +35,7 @@ export const Privacy = () => (
       <p>When you use an AI feature, the details it needs are sent to <a href="https://openrouter.ai" target="_blank" rel="noreferrer">OpenRouter</a> and the AI provider it routes to:</p>
       <ul>
         <li>Scanning a bag: the photo of the bag (made smaller first), and the coffee’s name to look up the roaster’s page.</li>
-        <li>Starting recipe, refine and dial-in help: the bean’s details; your brewers, grinder and recipes; your recent brews of that coffee and your best brews of others, with their ratings and notes; and bArIsta’s earlier advice on that coffee, with your answers.</li>
+        <li>Starting recipe, refine, dial-in help and bean ideas: the bean’s details; your brewers, grinder and recipes; your recent brews of that coffee and your best brews of others, with their ratings and notes; bArIsta’s earlier advice and ideas for that coffee, with your answers; and anything you tick in the cupboard.</li>
       </ul>
       <p>BrewTheory asks OpenRouter to use only providers that don’t keep your data. OpenRouter’s own privacy policy applies to those requests, and you pay OpenRouter directly.</p>
 
@@ -86,7 +86,8 @@ export const AiHelp = () => (
       <ul>
         <li><strong>Scan a bag:</strong> fill in a new bean from a photo of the label, and the roaster’s own page.</li>
         <li><strong>Suggest a starting recipe</strong> for a bean, using your kit and past brews.</li>
-        <li><strong>Help you dial in:</strong> what to change after a brew, and why.</li>
+        <li><strong>Help you dial in:</strong> what to change after a brew, and why. It’s on the brew’s page, once you’ve rated it.</li>
+        <li><strong>Suggest what to do with a bean:</strong> the best way to brew it, a drink to make, or something new. It’s on the bean’s page.</li>
       </ul>
 
       <h3>What it costs</h3>

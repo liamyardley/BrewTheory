@@ -22,8 +22,8 @@ const useAdviceData = () =>
     return { beans, brews, brewers, grinders, profiles };
   }, []);
 
-const message = (e: unknown) => (e instanceof AiError || e instanceof Error ? e.message : 'Something went wrong. Try again.');
-const cost = (c?: number) => (c ? <span className="muted num"> · cost {c < 0.001 ? 'under $0.001' : `$${c.toFixed(3)}`}</span> : null);
+export const message = (e: unknown) => (e instanceof AiError || e instanceof Error ? e.message : 'Something went wrong. Try again.');
+export const cost = (c?: number) => (c ? <span className="muted num"> · cost {c < 0.001 ? 'under $0.001' : `$${c.toFixed(3)}`}</span> : null);
 
 /** "18g → 40g (1:2.2) · grind 3.2 · 94°C" for whatever is set. */
 export const describeSettings = (s: NextSettings & { timeS?: number }, grinder?: Grinder) =>
@@ -74,7 +74,8 @@ const Idea = ({ text }: { text?: string }) =>
   text ? <div className="small barista-idea"><span className="pastel" aria-hidden="true">✨</span> <span className="strong">Worth a try:</span> {text}</div> : null;
 
 const CHECK_LABELS: [keyof BaristaChecks, string][] = [
-  ['recipe', 'The usual recipe'], ['method', 'Your other brews'], ['bean', 'This bean'], ['decision', 'So'],
+  ['bean', 'This bean'], ['recipe', 'The usual recipe'], ['method', 'Your other brews'], ['history', 'What you’ve tried'],
+  ['gap', 'What’s missing for 5/5'], ['decision', 'So'],
 ];
 /** bArIsta's working, folded away: shows whether a bad answer came from the data or the reasoning. */
 const HowIGotHere = ({ checks }: { checks?: BaristaChecks }) => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Bean, Brew, Brewer, Grinder, Profile } from './types';
 import { adviceReminder, buildContext, savedRecipeFor, canAdvise, cleanSettings, describePlanned, dialIn, dialInTask, METHOD_GUIDE, PERSONA, profilesToSend, recipeTask, refineRecipe, refineTask, startingRecipe, type AdviceInput } from './advice';
 import { BUILT_IN_PROFILES } from './profiles';
-import { beanGuide, effectiveAdvice, followedAdvice, numbersSay, usualRecipe } from './brewFacts';
+import { ageGuide, beanGuide, effectiveAdvice, targetTime, followedAdvice, numbersSay, usualRecipe } from './brewFacts';
 import { adviceToApply, brewAgainUrl } from '../components/BrewAdvice';
 import { answerAdvice, BrewDB, db, dismissAdvice, dismissBeanRecipe, saveBeanRecipe, saveAdvice, saveBean, saveBrew, useDatabase } from './db';
 
@@ -51,7 +51,7 @@ describe('starting recipe', () => {
   it('asks with thinking off and strict JSON, and keeps only sensible numbers', async () => {
     const { f, sent } = fake({ doseG: 18, outG: 40, grind: 3.27, tempC: 94, timeS: 30, profile: 'Lever', technique: 'Preheat well.', why: 'Light natural: go longer.' });
     const r = await startingRecipe('sk-or-test', input([]), [opus], f);
-    expect(sent[0].reasoning).toBeUndefined();
+    expect(sent[0].reasoning).toEqual({ enabled: false });
     expect((sent[0].response_format as { type: string }).type).toBe('json_schema');
     expect(r).toMatchObject({ doseG: 18, outG: 40, grindSetting: 3.3, waterTempC: 94, timeS: 30, profile: 'Lever', technique: 'Preheat well.', cost: 0.0012 });
   });
@@ -131,7 +131,7 @@ describe('refining what you entered', () => {
     const user = (sent[0].messages as { content: string }[])[1].content;
     expect(user).toContain('PLANNED: 18g → 40g (1:2.2); grind 3.4 on Fellow Opus 2; 93°C');
     expect(user).toContain('Change at most two things');
-    expect(sent[0].reasoning).toBeUndefined();
+    expect(sent[0].reasoning).toEqual({ enabled: false });
     expect(r).toMatchObject({ grindSetting: 3.2, why: 'Grind a step finer: last time ran fast.', reasons: { dose: 'keep 18 g', grind: '0.2 finer than planned: last time at 3.4 ran fast and sour' } });
   });
 });
@@ -276,7 +276,7 @@ describe('the sums, memory and the question', () => {
     method: 'filter', brewerId: 'chemex', doseG: 30, outG: 500, grindSetting: 6.5, waterTempC: 95, totalTimeS: 330, brewedAt: `${on}T08:00:00.000Z`, ...extra,
   });
   const usual = usualRecipe('filter', BUILT_IN_PROFILES.find((p) => p.name === 'Chemex'));
-  const say = (brews: Brew[], current?: Brew) => numbersSay({ method: 'filter', beanId: 'pao', brews, grinders: [opus], usual, current });
+  const say = (brews: Brew[], current?: Brew) => numbersSay({ method: 'filter', bean, brews, grinders: [opus], usual, current });
 
   it('compares this brew with the usual recipe and the last one', () => {
     const a = pour('a', '2026-12-05', { tasting: { stars: 3, bottleneck: 'too_bitter', notes: [] } });
@@ -324,8 +324,8 @@ describe('the sums, memory and the question', () => {
     expect((sent[0].messages as { content: string }[])[1].content).toContain('YOU ALREADY ASKED about THIS BREW: “Did the paper seal the spout?” I answered no.');
   });
   it('knows what a light roast wants, including as espresso', () => {
-    expect(beanGuide(bean, 3)).toMatch(/superb, fruity espresso.*Naturals are fruity.*Very fresh/s);
-    expect(beanGuide({ ...bean, roastLevel: undefined, process: undefined }, 20)).toBeNull();
+    expect(beanGuide(bean, 3)).toMatch(/3 days off roast, so very fresh.*superb, fruity espresso.*Naturals are fruity.*the bag promises Plum, Cacao/is);
+    expect(beanGuide({ ...bean, roastLevel: undefined, process: undefined, roasterNotes: [] }, null)).toBeNull();
   });
   it('lists your other brewers for ideas, and leaves espresso basics in one place', () => {
     const ctx = buildContext({ ...input([]), brewers: [flair, { ...flair, id: 'v', name: 'Hario V60', method: 'filter' }, { ...flair, id: 'o', name: 'Old one', isActive: false }] });
@@ -341,5 +341,72 @@ describe('the sums, memory and the question', () => {
     const odd: AdviceInput = { ...c, brewer: { ...c.brewer!, name: 'Grandad’s cone', worksLike: 'v60' } };
     expect(buildContext(odd)).toContain('RECOMMENDED RECIPE: “V60 single cup”');
     expect(buildContext(odd)).toContain('Grandad’s cone (most like the V60)');
+  });
+});
+
+describe('aiming for 5/5, brewer by brewer', () => {
+  const chemex: Brewer = { id: 'chemex', name: 'Chemex 6 cup', method: 'filter', isActive: true, createdAt: '', updatedAt: '' };
+  const v60: Brewer = { ...chemex, id: 'v60', name: 'Hario V60 02' };
+  const usual = usualRecipe('filter', BUILT_IN_PROFILES.find((p) => p.name === 'Chemex'));
+  const pour = (id: string, on: string, stars: number, extra: Partial<Brew> = {}) => brew(id, {
+    method: 'filter', brewerId: 'chemex', doseG: 30, outG: 500, grindSetting: 7, waterTempC: 95, totalTimeS: 280, brewedAt: `${on}T08:00:00.000Z`, tasting: { stars, notes: [] }, ...extra,
+  });
+  const say = (brews: Brew[], current?: Brew, brewer = chemex) =>
+    numbersSay({ method: 'filter', bean, brews, grinders: [opus], usual, current, brewer, brewers: [chemex, v60] });
+
+  it('gives a Chemex longer than a V60 at every size', () => {
+    for (const g of [250, 300, 400, 500]) {
+      const [a, b] = [targetTime(chemex, g)!, targetTime(v60, g)!];
+      expect(a[0]).toBeGreaterThan(b[0]);
+      expect(a[1]).toBeGreaterThan(b[1]);
+    }
+    expect(targetTime(chemex, 500)).toEqual([240, 300]);
+    expect(targetTime({ name: 'Grandad’s cone' }, 500)).toBeUndefined();
+  });
+  it('keeps each built-in recipe inside its own brewer’s times', () => {
+    const iced = /iced/i;
+    for (const p of BUILT_IN_PROFILES.filter((x) => x.method === 'filter' && !iced.test(x.name))) {
+      const u = usualRecipe('filter', p);
+      const [lo, hi] = targetTime({ name: p.fits![0] === 'kalita' ? 'Kalita' : p.fits![0] }, u.outG)!;
+      expect(u.timeS, p.name).toBeGreaterThanOrEqual(lo);
+      expect(u.timeS, p.name).toBeLessThanOrEqual(hi);
+    }
+  });
+  it('says how a brew ran against its own brewer’s time', () => {
+    expect(say([], pour('a', '2026-12-06', 3, { totalTimeS: 330 }))).toContain('Target time for the Chemex 6 cup with 500 g of water: 4:00–5:00 (240–300 s). THIS BREW is 30 s too slow for it.');
+    expect(say([], pour('a', '2026-12-06', 3, { totalTimeS: 180 }))).toContain('THIS BREW is 60 s too fast for it.');
+  });
+  it('treats a 4.5 as a base to build on, with how fresh the bean was', () => {
+    const s = say([pour('a', '2026-12-04', 4.5)], pour('b', '2026-12-07', 4, { grindSetting: 7.3 }));
+    expect(s).toContain('GOAL: 5/5 with this bean on the Chemex 6 cup. Best so far is 2026-12-04, rated 4.5, 10 days off roast: 30g → 500g, grind 7.0, 95 °C, 280 s. Still 0.5 short.');
+    expect(say([pour('a', '2026-12-04', 5)])).toContain('GOAL REACHED on the Chemex 6 cup');
+    expect(say([])).toContain('No rated brew of it on the Chemex 6 cup yet.');
+  });
+  it('compares with the best brew even when it wasn’t the last one', () => {
+    const s = say([pour('a', '2026-12-03', 4.5, { grindSetting: 6.8 }), pour('b', '2026-12-04', 3), pour('c', '2026-12-05', 3), pour('d', '2026-12-06', 3)], pour('e', '2026-12-07', 4));
+    expect(s).toContain('From that best to THIS BREW: grind 6.8 → 7.0 (coarser)');
+  });
+  it('learns from a better cup on another brewer without borrowing its numbers', () => {
+    const s = say([pour('a', '2026-12-04', 4.5, { brewerId: 'v60' })], pour('b', '2026-12-07', 3));
+    expect(s).toContain('Best so far is THIS BREW, rated 3');
+    expect(s).toContain('It has done better on another brewer: 4.5 on 2026-12-04 with the Hario V60 02.');
+  });
+  it('tells bArIsta how this brewer behaves, and your own grind ranges for it', () => {
+    const marked: Grinder = { ...opus, guides: [{ id: '1', label: 'V60', method: 'filter', min: 5, max: 6 }, { id: '2', label: 'Chemex', method: 'filter', min: 6.5, max: 7.5 }] };
+    const ctx = buildContext({ method: 'filter', bean, brewer: chemex, brewers: [chemex, v60], grinder: marked, brews: [pour('a', '2026-12-04', 4)], profiles: BUILT_IN_PROFILES, now: NOW });
+    expect(ctx).toMatch(/THIS BREWER, the Chemex 6 cup: much thicker paper than a V60/);
+    expect(ctx).toContain('GRIND RANGES I\'VE MARKED on the Fellow Opus 2: Chemex 6.5–7.5, V60 5.0–6.0');
+    expect(ctx).toContain('2026-12-04 on Chemex 6 cup, 10 days off roast: 30g → 500g');
+  });
+  it('knows a light roast peaks later, and what age does', () => {
+    expect(ageGuide(bean, 14, 'filter')).toMatch(/in its prime/);
+    expect(ageGuide(bean, 33, 'filter')).toMatch(/in its prime/);
+    expect(ageGuide({ ...bean, roastLevel: 'Dark' }, 33, 'filter')).toMatch(/just past its peak/);
+    expect(ageGuide(bean, 80, 'filter')).toMatch(/getting old/);
+  });
+  it('always asks its question, and never calls a brew close enough', () => {
+    expect(dialInTask('filter')).toContain('always ask one yes/no question');
+    expect(refineTask('filter')).toContain('not a reason to leave it alone');
+    expect(PERSONA).toContain('never say a brew is close enough');
   });
 });

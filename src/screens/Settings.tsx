@@ -10,6 +10,9 @@ import { BaristaKeyCard } from '../components/BaristaKey';
 import { Link } from 'react-router-dom';
 import { supportMail } from '../config';
 
+/** When this build was made, in your own time zone: "12 Dec 2026, 13:05". */
+const UPDATED = new Date(__BUILT_AT__).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
 export const Settings = () => {
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -157,7 +160,7 @@ export const Settings = () => {
         <button className="btn danger" onClick={doWipe}><Icon name="trash" size={18} /> Delete everything</button>
       </Section>
 
-      <p className="tiny muted" style={{ marginTop: 28, textAlign: 'center' }}>BrewTheory · v{__APP_VERSION__}</p>
+      <p className="tiny muted" style={{ marginTop: 28, textAlign: 'center' }}>BrewTheory v{__APP_VERSION__} · updated: {UPDATED}</p>
     </Page>
   );
 };

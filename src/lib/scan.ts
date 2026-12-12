@@ -27,6 +27,8 @@ export interface AiRequest {
   user: Content;
   /** JSON schema the answer must follow. */
   schema?: { name: string; schema: object };
+  /** Prefer providers running Gemma at fuller precision; the cheapest squeeze it to 4 bits, which is where answers got stuck. */
+  precise?: boolean;
   /** Search the web first (OpenRouter's web plugin, Exa). */
   web?: boolean;
   /** Which job this is, for the monthly spend tally in Settings. */
@@ -80,22 +82,47 @@ const withInfo = (message: string, info?: string) => (info ? `${message} (${info
 /** How much more room a cut-off answer gets on its one retry. */
 export const RETRY_ROOM = 3;
 
+/** Precisions that count as "fuller"; some hosts don't say, so they're left out. */
+export const PRECISE = ['fp8', 'mxfp8', 'int8', 'fp16', 'bf16', 'fp32'];
+
+/** OpenRouter replies with a provider's display name, but skips them by slug. */
+const PROVIDER_SLUGS: Record<string, string> = {
+  akashml: 'akashml', amazonbedrock: 'amazon-bedrock', chutes: 'chutes', cloudflare: 'cloudflare', coreweave: 'coreweave', darkbloom: 'darkbloom',
+  deepinfra: 'deepinfra', google: 'google-vertex', ionet: 'io-net', makora: 'makora', nextbit: 'nextbit', parasail: 'parasail',
+  primeintellect: 'primeintellect', siliconflow: 'siliconflow',
+};
+const providerSlug = (name?: string) => (name ? PROVIDER_SLUGS[name.toLowerCase().replace(/[^a-z0-9]/g, '')] : undefined);
+
+/** How one request is routed. */
+interface Route { strict: boolean; precise: boolean; skip?: string }
+
 /**
- * One chat request. Only providers that don't keep prompts are used. If no
- * provider offers strict JSON for the request, it's retried once without it
- * (the prompts ask for JSON anyway). An answer that comes back empty or cut
- * off is asked for once more with three times the room.
+ * One chat request. Only providers that don't keep prompts are used. If none
+ * can take the request as asked, it's loosened a step at a time (any precision,
+ * then no strict JSON; the prompts ask for JSON anyway).
+ *
+ * An answer that comes back empty or cut off has usually got stuck (thinking
+ * anyway, or looping inside the strict format), so the one retry is different:
+ * more room, another provider at fuller precision, and no strict format.
  */
 export const askAi = async (req: AiRequest, fetcher: typeof fetch = fetch): Promise<AiReply> => {
-  const send = async (strict: boolean, maxTokens: number) => {
+  const send = async (route: Route, maxTokens: number) => {
+    const strict = !!req.schema && route.strict;
     const body = {
       model: MODEL,
       messages: [{ role: 'system', content: req.system }, { role: 'user', content: req.user }],
       max_tokens: maxTokens,
       temperature: 0.2,
-      ...(req.schema && strict ? { response_format: { type: 'json_schema', json_schema: { name: req.schema.name, strict: true, schema: req.schema.schema } } } : {}),
+      // Said outright: left out, some providers think anyway and use up the answer.
+      reasoning: { enabled: false },
+      ...(strict ? { response_format: { type: 'json_schema', json_schema: { name: req.schema!.name, strict: true, schema: req.schema!.schema } } } : {}),
       ...(req.web ? { plugins: [{ id: 'web', engine: 'exa', max_results: 5 }] } : {}),
-      provider: { data_collection: 'deny', ...(req.schema && strict ? { require_parameters: true } : {}) },
+      provider: {
+        data_collection: 'deny',
+        ...(strict ? { require_parameters: true } : {}),
+        ...(route.precise ? { quantizations: PRECISE } : {}),
+        ...(route.skip ? { ignore: [route.skip] } : {}),
+      },
       usage: { include: true },
     };
     try {
@@ -109,13 +136,17 @@ export const askAi = async (req: AiRequest, fetcher: typeof fetch = fetch): Prom
     }
   };
 
-  let strict = true;
   let cost: number | undefined;
-  const attempt = async (maxTokens: number): Promise<Completion> => {
-    let res = await send(strict, maxTokens);
-    if (res.status === 404 && req.schema && strict) {
-      strict = false;
-      res = await send(strict, maxTokens);
+  const attempt = async (first: Route, maxTokens: number): Promise<Completion> => {
+    let route = first;
+    let res = await send(route, maxTokens);
+    if (res.status === 404 && (route.precise || route.skip)) {
+      route = { ...route, precise: false, skip: undefined };
+      res = await send(route, maxTokens);
+    }
+    if (res.status === 404 && req.schema && route.strict) {
+      route = { ...route, strict: false };
+      res = await send(route, maxTokens);
     }
     if (!res.ok) {
       let detail = '';
@@ -143,10 +174,10 @@ export const askAi = async (req: AiRequest, fetcher: typeof fetch = fetch): Prom
     j.choices?.[0]?.finish_reason === 'length' ? 'cut-off' : !j.choices?.[0]?.message?.content?.trim() ? 'empty' : null;
 
   const room = req.maxTokens ?? 1200;
-  let j = await attempt(room);
-  if (problem(j)) j = await attempt(room * RETRY_ROOM);
+  let j = await attempt({ strict: true, precise: !!req.precise }, room);
+  if (problem(j)) j = await attempt({ strict: false, precise: true, skip: providerSlug(j.provider) }, room * RETRY_ROOM);
   const still = problem(j);
-  if (still === 'cut-off') throw new AiError(withInfo('bArIsta ran out of room before finishing, even on a longer second try.', diagnose(j)), undefined, still);
+  if (still === 'cut-off') throw new AiError(withInfo('bArIsta ran out of room before finishing, even on a longer second try with another provider.', diagnose(j)), undefined, still);
   if (still === 'empty') throw new AiError(withInfo('bArIsta sent back an empty answer, twice. Try again in a minute.', diagnose(j)), undefined, still);
 
   const msg = j.choices![0].message!;

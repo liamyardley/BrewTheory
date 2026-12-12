@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, lastBrewFor, recentBrews, saveBrew, saveProfile } from '../lib/db';
-import type { Brew, DrinkAssembly, MethodKind, Stage, Tasting } from '../lib/types';
+import type { Brew, DrinkAssembly, MethodKind, Stage, Tasting, IdeaLevel } from '../lib/types';
 import { emptyTasting, hasTasting } from '../lib/tasting';
 import { BUILT_IN_PROFILES, METHODS, cloneStages, describeStages, machineStages, pressureControl, profilesFor, waterSoFar } from '../lib/profiles';
 import { guidesFor, snapGrind } from '../lib/grind';
@@ -18,6 +18,7 @@ import { DrinkEditor, emptyDrink } from '../components/Drink';
 import { drinkFromMenu, menuDrink } from '../lib/drinkMenu';
 import { TipLine } from '../components/TipLine';
 import { AdviceOnForm, StartingRecipeCard } from '../components/BrewAdvice';
+import { ideaDrink, ideaProfile } from '../lib/ideas';
 
 interface Draft {
   method: MethodKind;
@@ -152,6 +153,21 @@ export const BrewForm = () => {
       // "Make one" from the drinks menu.
       const fromMenu = menuDrink(params.get('drink') ?? undefined);
       if (fromMenu) d = { ...d, drink: { ...drinkFromMenu(fromMenu), milk: d.drink?.milk } };
+      // "Brew this" from bArIsta's ideas on the bean page.
+      const idea = params.get('bean') ? (await db.beans.get(params.get('bean')!))?.ideas?.[Number(params.get('idea')) as IdeaLevel] : undefined;
+      if (idea && idea.method === d.method) {
+        const brewer = await db.brewers.get(idea.brewerId);
+        const p = ideaProfile(idea, await db.profiles.toArray(), brewer);
+        const r = idea.recipe;
+        d = {
+          ...d,
+          ...(brewer ? { brewerId: brewer.id } : {}),
+          ...(idea.grinderId ? { grinderId: idea.grinderId, grindSetting: r.grindSetting } : {}),
+          doseG: r.doseG ?? d.doseG, outG: r.outG ?? d.outG, waterTempC: r.waterTempC ?? d.waterTempC,
+          ...(p ? { profileId: p.id, profileName: p.name, stages: cloneStages(p.stages) } : {}),
+          drink: ideaDrink(idea),
+        };
+      }
       if (!cancelled) {
         setDraft(d);
         setSourceId(src);

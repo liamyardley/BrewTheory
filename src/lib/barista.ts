@@ -29,9 +29,9 @@ export const looksLikeKey = (key: string) => /^sk-or-[A-Za-z0-9_-]{20,}$/.test(k
 
 // ---- What bArIsta has cost, by month (on this device) ----------------------------
 
-export type AiJob = 'scan' | 'lookup' | 'recipe' | 'refine' | 'dialin' | 'other';
+export type AiJob = 'scan' | 'lookup' | 'recipe' | 'refine' | 'dialin' | 'idea' | 'other';
 export const JOB_LABELS: Record<AiJob, string> = {
-  scan: 'bag scans', lookup: 'website look-ups', recipe: 'starting recipes', refine: 'refined settings', dialin: 'dial-in help', other: 'other',
+  scan: 'bag scans', lookup: 'website look-ups', recipe: 'starting recipes', refine: 'refined settings', dialin: 'dial-in help', idea: 'bean ideas', other: 'other',
 };
 
 export interface Tally { cost: number; count: number }

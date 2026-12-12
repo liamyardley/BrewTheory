@@ -2,7 +2,7 @@
 // the functions here so bean weights stay consistent with the brew log.
 
 import Dexie, { type EntityTable } from 'dexie';
-import type { BaristaAdvice, Bean, Brew, Brewer, CafeTasting, DrinkRecipe, Grinder, MethodKind, Profile, SavedRecipe, Tasting } from './types';
+import type { BaristaAdvice, Bean, BeanIdea, Brew, Brewer, CafeTasting, DrinkRecipe, Grinder, MethodKind, Profile, SavedRecipe, Tasting } from './types';
 import { mergeNotes, normaliseDrink, normaliseTasting } from './tasting';
 import { BUILT_IN_PROFILES } from './profiles';
 import { normaliseCountry } from './origins';
@@ -226,6 +226,13 @@ export const saveBeanRecipe = async (beanId: string, method: MethodKind, saved: 
   const bean = await db.beans.get(beanId);
   if (!bean) return;
   await db.beans.update(beanId, { recipes: { ...bean.recipes, [method]: saved }, updatedAt: nowIso() });
+};
+
+/** Keep bArIsta's latest idea for the bean, replacing the last one at that level. */
+export const saveBeanIdea = async (beanId: string, idea: BeanIdea) => {
+  const bean = await db.beans.get(beanId);
+  if (!bean) return;
+  await db.beans.update(beanId, { ideas: { ...bean.ideas, [idea.level]: idea }, updatedAt: nowIso() });
 };
 
 /** Hide the saved recipe on the new brew form. */

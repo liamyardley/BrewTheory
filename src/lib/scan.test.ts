@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AiError, askAi, cleanFacts, lookUpBean, mergeIntoDraft, parseJson, readLabel, stillMissing, type BeanDraftLike } from './scan';
+import { AiError, PRECISE, askAi, cleanFacts, lookUpBean, mergeIntoDraft, parseJson, readLabel, stillMissing, type BeanDraftLike } from './scan';
 import { MODEL } from './barista';
 
 const KEY = 'sk-or-v1-test';
@@ -135,17 +135,34 @@ describe('when an answer can’t be used', () => {
     return { f, sent };
   };
   const ask = (f: typeof fetch) => askAi({ key: KEY, system: 's', user: 'u', maxTokens: 3000 }, f);
-  const cutOff = { provider: 'Novita', choices: [{ finish_reason: 'length', message: { content: '' } }], usage: { cost: 0.001, completion_tokens: 3000, completion_tokens_details: { reasoning_tokens: 2950 } } };
+  const cutOff = { provider: 'NextBit', choices: [{ finish_reason: 'length', message: { content: '' } }], usage: { cost: 0.001, completion_tokens: 3000, completion_tokens_details: { reasoning_tokens: 2950 } } };
   const good = { choices: [{ finish_reason: 'stop', message: { content: '{"a":1}' } }], usage: { cost: 0.002 } };
 
   it('gives a cut-off or empty answer one more try with more room, and counts both costs', async () => {
     const { f, sent } = raw(cutOff, good);
     const r = await ask(f);
     expect(sent.map((b) => b.max_tokens)).toEqual([3000, 9000]);
+    expect(sent.every((b) => JSON.stringify(b.reasoning) === '{"enabled":false}')).toBe(true);
+    // The second try goes to another provider, at fuller precision.
+    expect(sent[0].provider).toEqual({ data_collection: 'deny' });
+    expect(sent[1].provider).toEqual({ data_collection: 'deny', quantizations: PRECISE, ignore: ['nextbit'] });
     expect(r.text).toBe('{"a":1}');
     expect(r.cost).toBeCloseTo(0.003);
     const empty = raw({ choices: [{ finish_reason: 'stop', message: { content: null } }] }, good);
     expect((await ask(empty.f)).text).toBe('{"a":1}');
+  });
+  it('drops the strict format on the retry, where an answer can loop', async () => {
+    const { f, sent } = raw(cutOff, good);
+    await askAi({ key: KEY, system: 's', user: 'u', schema: { name: 'x', schema: {} }, precise: true }, f);
+    expect(sent.map((b) => !!b.response_format)).toEqual([true, false]);
+    expect(sent[0].provider).toEqual({ data_collection: 'deny', require_parameters: true, quantizations: PRECISE });
+  });
+  it('loosens a step at a time when no provider can take it', async () => {
+    const { f, sent } = fake([{ status: 404 }, { status: 404 }, { content: '{"a":1}' }]);
+    await askAi({ key: KEY, system: 's', user: 'u', schema: { name: 'x', schema: {} }, precise: true }, f);
+    expect(sent.map((x) => x.body.provider)).toEqual([
+      { data_collection: 'deny', require_parameters: true, quantizations: PRECISE }, { data_collection: 'deny', require_parameters: true }, { data_collection: 'deny' },
+    ]);
   });
   it('asks once only when the first answer is fine', async () => {
     const { f, sent } = raw(good);
@@ -153,7 +170,7 @@ describe('when an answer can’t be used', () => {
     expect(sent).toHaveLength(1);
   });
   it('says what went wrong, differently each time', async () => {
-    await expect(ask(raw(cutOff).f)).rejects.toMatchObject({ kind: 'cut-off', message: expect.stringMatching(/ran out of room.*3,000 tokens, 2,950 of them thinking, Novita/) });
+    await expect(ask(raw(cutOff).f)).rejects.toMatchObject({ kind: 'cut-off', message: expect.stringMatching(/ran out of room.*3,000 tokens, 2,950 of them thinking, NextBit/) });
     await expect(ask(raw({ choices: [{ finish_reason: 'stop', message: { content: ' ' } }] }).f)).rejects.toMatchObject({ kind: 'empty', message: expect.stringMatching(/empty answer/) });
     await expect(ask(raw({ error: { code: 502, message: 'Provider returned error' } }).f)).rejects.toMatchObject({ kind: 'provider', message: expect.stringMatching(/Provider returned error/) });
     await expect(ask(raw({ choices: [{ finish_reason: 'error', error: { message: 'Disconnected' }, message: { content: '{"a"' } }] }).f)).rejects.toMatchObject({ kind: 'provider' });

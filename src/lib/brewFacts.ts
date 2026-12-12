@@ -2,8 +2,9 @@
 // what a bean like this usually wants, how this brew compares with the usual
 // recipe, what changed between brews, and whether earlier advice worked.
 
-import type { BaristaAdvice, Bean, Brew, Grinder, MethodKind, NextSettings, Profile } from './types';
-import { METHODS, totalSeconds } from './profiles';
+import type { BaristaAdvice, Bean, Brew, Brewer, Grinder, MethodKind, NextSettings, Profile } from './types';
+import { METHODS, brewerKinds, totalSeconds } from './profiles';
+import { daysOffRoast, formatDuration } from './util';
 import { bottleneckLabel } from './tasting';
 import { formatGrind } from './grind';
 
@@ -30,16 +31,93 @@ const PROCESS_GUIDE: [RegExp, string][] = [
   [/washed|wet process/i, 'washed coffees are clean and bright, so the origin shows clearly'],
 ];
 
-/** General knowledge about this roast, process and age, for the one bean being brewed. */
-export const beanGuide = (bean: Bean, days: number | null): string | null => {
-  const process = bean.process ? PROCESS_GUIDE.find(([re]) => re.test(bean.process!))?.[1] : undefined;
-  const age = days === null || days < 0 ? undefined
-    : days < 7 ? 'very fresh, so still gassy: bloom or pre-infuse for longer, and expect it to settle over the next week'
-      : days > 60 ? 'getting old, so flavours fade: a slightly finer grind helps'
-        : undefined;
-  const parts = [bean.roastLevel ? ROAST_GUIDE[bean.roastLevel.toLowerCase()] : undefined, process, age].filter((x): x is string => !!x).map((x) => x[0].toUpperCase() + x.slice(1));
-  return parts.length ? `BEAN GUIDE (general knowledge; my own brews count for more): ${parts.join('. ')}.` : null;
+const VARIETAL_GUIDE: [RegExp, string][] = [
+  [/ge[i]?sha/i, 'Gesha is delicate and floral: a clean, gentle brew keeps the jasmine and bergamot'],
+  [/\bSL ?-?(28|34)\b/i, 'SL28 and SL34 are known for vivid blackcurrant and bright acidity'],
+  [/pacamara|maragogi/i, 'large beans like Pacamara grind unevenly, so go gently on agitation'],
+  [/robusta|canephora/i, 'robusta is strong, bitter and heavy: cooler water, and it loves milk and sugar'],
+];
+
+/** Where the bean is in its life. Light roasts take longer to open up and last longer. */
+export const ageGuide = (bean: Bean, days: number | null, method?: MethodKind): string | undefined => {
+  if (days === null || days < 0) return undefined;
+  const late = /light/i.test(bean.roastLevel ?? '') ? 7 : 0;
+  const at = `${days} day${days === 1 ? '' : 's'} off roast`;
+  const gas = method === 'espresso' ? 'a longer pre-infusion helps, and shots will change from day to day' : 'give it a longer bloom';
+  if (days < 5 + late / 2) return `${at}, so very fresh and full of gas, which fights the water: ${gas}. It should open up over the next week or two`;
+  if (days <= 28 + late) return `${at}, so in its prime: the best time to chase a 5/5`;
+  if (days <= 50 + late) return `${at}, so just past its peak: aroma starts to fade and it extracts less readily, so go a touch finer or hotter than when it was fresh`;
+  return `${at}, so getting old: flavours fade. Grind finer, brew hotter, and use it up soon`;
 };
+
+/** General knowledge about this roast, process, altitude, variety and age, for the one bean being brewed. */
+export const beanGuide = (bean: Bean, days: number | null, method?: MethodKind): string | null => {
+  const match = (list: [RegExp, string][], v?: string) => (v ? list.find(([re]) => re.test(v))?.[1] : undefined);
+  const high = bean.altitudeMasl === undefined ? undefined
+    : bean.altitudeMasl >= 1700 ? `grown high (${bean.altitudeMasl} m), so the beans are dense: they take a finer grind and hotter water, and reward it with acidity and sweetness`
+      : bean.altitudeMasl < 1100 ? `grown low (${bean.altitudeMasl} m), so the beans are softer and extract easily: go gentler`
+        : undefined;
+  const found = new Set(bean.discoveredNotes.map((n) => n.toLowerCase()));
+  const missing = bean.roasterNotes.filter((n) => !found.has(n.toLowerCase()));
+  const notes = !bean.roasterNotes.length ? undefined
+    : !missing.length ? `I have already tasted every note on the bag (${bean.roasterNotes.join(', ')})`
+      : found.size ? `notes on the bag I have not tasted yet: ${missing.join(', ')}. Bringing those out is part of a 5/5`
+        : `the bag promises ${missing.join(', ')}, and I have not picked any of them out yet. Bringing them out is part of a 5/5`;
+  const parts = [
+    ageGuide(bean, days, method), bean.roastLevel ? ROAST_GUIDE[bean.roastLevel.toLowerCase()] : undefined,
+    match(PROCESS_GUIDE, bean.process), high, match(VARIETAL_GUIDE, bean.varietal), notes,
+  ].filter((x): x is string => !!x).map((x) => x[0].toUpperCase() + x.slice(1));
+  return parts.length ? `BEAN GUIDE (general knowledge; my own brews count for more):\n${parts.map((x) => `  - ${x}.`).join('\n')}` : null;
+};
+
+// ---- What makes each brewer different -------------------------------------------
+
+interface BrewerFacts {
+  about: string;
+  /** [water in g, shortest, longest] total brew times in seconds, smallest first. */
+  times?: [number, number, number][];
+}
+
+/** Keyed by brewerKinds. A Chemex and a V60 are both "filter", but they aren't brewed alike. */
+const BREWERS: Record<string, BrewerFacts> = {
+  v60: {
+    about: 'a cone with thin paper and one large hole, so it drains fast and depends on the grind and the pour. Medium-fine grind. The cup is bright and clear, and lifts fruit and acidity',
+    times: [[250, 150, 210], [500, 180, 240]],
+  },
+  chemex: {
+    about: 'much thicker paper than a V60, so it drains more slowly: it needs a clearly COARSER grind (medium-coarse) AND a LONGER brew than a V60. Never judge it by V60 times. The cup is very clean, light-bodied and tea-like, with low bitterness and softer fruit than a V60',
+    times: [[300, 210, 270], [500, 240, 300], [800, 300, 360]],
+  },
+  kalita: {
+    about: 'a flat bed with three small holes, so it drains evenly and forgives an uneven pour. Medium grind, a little coarser than a V60. The cup is sweet, round and balanced',
+    times: [[300, 180, 220], [500, 210, 240]],
+  },
+  phin: { about: 'a slow metal drip with no paper, brewed small and strong (near 1:5). The cup is heavy and intense, made for condensed milk', times: [[100, 240, 360]] },
+  frenchpress: { about: 'full immersion with a metal filter: coarse to medium grind, 4–10 minutes. The cup is heavy and full-bodied, with oils and some silt' },
+  aeropress: { about: 'a short immersion (1–3 minutes) pressed through paper: medium-fine grind. Small, flexible and forgiving, from clean to concentrated' },
+  clever: { about: 'immersion, then a paper filter: medium grind, 2–4 minutes. Full flavour with a clean finish, and hard to get wrong' },
+  moka: { about: 'steam pressure pushes water up through the basket: strong and intense, between filter and espresso' },
+  lever: { about: 'a manual espresso lever: preheat it well, and use the pressure by hand. It can be gentle on light roasts' },
+};
+
+const factsFor = (b?: Pick<Brewer, 'name' | 'manualLever' | 'worksLike'>) => brewerKinds(b).map((k) => BREWERS[k]).find(Boolean);
+
+/** "a cone with thin paper…", or nothing for a brewer the app doesn't know. */
+export const aboutBrewer = (b?: Pick<Brewer, 'name' | 'manualLever' | 'worksLike'>) => factsFor(b)?.about;
+
+/** The time this brewer should take with this much water, in seconds. */
+export const targetTime = (b: Pick<Brewer, 'name' | 'manualLever' | 'worksLike'> | undefined, waterG: number): [number, number] | undefined => {
+  const t = factsFor(b)?.times;
+  if (!t) return undefined;
+  const round = (n: number) => Math.round(n / 5) * 5;
+  const hi = t.findIndex(([w]) => w >= waterG);
+  if (hi === 0) return [t[0][1], t[0][2]];
+  if (hi < 0) return [t[t.length - 1][1], t[t.length - 1][2]];
+  const [a, b2] = [t[hi - 1], t[hi]];
+  const f = (waterG - a[0]) / (b2[0] - a[0]);
+  return [round(a[1] + f * (b2[1] - a[1])), round(a[2] + f * (b2[2] - a[2]))];
+};
+export const describeTarget = ([lo, hi]: [number, number]) => `${formatDuration(lo)}–${formatDuration(hi)} (${lo}–${hi} s)`;
 
 // ---- Advice, once the question has been answered --------------------------------
 
@@ -163,16 +241,29 @@ export const ANSWER_WORDS: Record<NonNullable<BaristaAdvice['answer']>, string> 
  * brews on the same brewer and grinder.
  */
 export const numbersSay = (input: {
-  method: MethodKind; beanId: string; brews: Brew[]; grinders: Grinder[]; usual: UsualRecipe; current?: Brew; planned?: Numbers;
+  method: MethodKind; bean: Bean; brews: Brew[]; grinders: Grinder[]; usual: UsualRecipe; current?: Brew; planned?: Numbers;
+  /** The brewer in use: its times, and the 5/5 being chased, are its own. */
+  brewer?: Brewer; brewers?: Brewer[];
+  /** Iced recipes run to their own clock. */
+  noTarget?: boolean;
 }): string => {
-  const { current, planned, usual } = input;
+  const { current, planned, usual, brewer } = input;
   const mine = input.brews
-    .filter((b) => b.beanId === input.beanId && b.method === input.method && b.id !== current?.id && (!current || b.brewedAt < current.brewedAt))
+    .filter((b) => b.beanId === input.bean.id && b.method === input.method && b.id !== current?.id && (!current || b.brewedAt < current.brewedAt))
     .concat(current ? [current] : [])
     .sort((a, b) => a.brewedAt.localeCompare(b.brewedAt));
   const lines: string[] = [];
   if (current) lines.push(`THIS BREW against the RECOMMENDED RECIPE: ${againstUsual(current, usual)}.`);
   if (planned) lines.push(`PLANNED against the RECOMMENDED RECIPE: ${againstUsual(planned, usual)}.`);
+
+  const now = current ?? planned;
+  const target = brewer && !input.noTarget ? targetTime(brewer, now?.outG ?? usual.outG) : undefined;
+  if (brewer && target) {
+    const t = now?.totalTimeS;
+    const verdict = !t ? '' : t < target[0] ? ` ${current ? 'THIS BREW' : 'PLANNED'} is ${target[0] - t} s too fast for it.`
+      : t > target[1] ? ` ${current ? 'THIS BREW' : 'PLANNED'} is ${t - target[1]} s too slow for it.` : ` ${current ? 'THIS BREW' : 'PLANNED'} is inside that.`;
+    lines.push(`Target time for the ${brewer.name} with ${now?.outG ?? usual.outG} g of water: ${describeTarget(target)}.${verdict}`);
+  }
 
   const pairs = mine.slice(1).map((b, i) => [mine[i], b] as const).filter(([a, b]) => a.brewerId === b.brewerId && a.grinderId === b.grinderId);
   for (const [a, b] of pairs.slice(-3)) lines.push(`${day(a)} → ${day(b)}: ${compare(a, b, input.grinders.find((g) => g.id === b.grinderId))}.`);
@@ -183,10 +274,37 @@ export const numbersSay = (input: {
     if (said) lines.push(said);
   }
 
+  // The goal: 5/5 with this bean on this brewer, starting from the best so far.
   const rated = mine.filter((b) => b.tasting?.stars !== undefined);
-  if (new Set(rated.map((b) => b.tasting!.stars)).size > 1) {
-    const best = rated.reduce((x, y) => (y.tasting!.stars! >= x.tasting!.stars! ? y : x));
-    lines.push(`My best of this bean so far: ${best.id === current?.id ? 'THIS BREW' : day(best)}, rated ${best.tasting!.stars}.`);
+  const top = (list: Brew[]) => (list.length ? list.reduce((x, y) => (y.tasting!.stars! >= x.tasting!.stars! ? y : x)) : undefined);
+  const nameOf = (b: Brew) => (brewer && b.brewerId === brewer.id ? brewer.name : input.brewers?.find((x) => x.id === b.brewerId)?.name);
+  const settings = (b: Brew) => [
+    `${b.doseG}g → ${b.outG}g`,
+    b.grindSetting !== undefined ? `grind ${formatGrind(input.grinders.find((g) => g.id === b.grinderId)?.scale, b.grindSetting)}` : null,
+    b.waterTempC !== undefined ? `${b.waterTempC} °C` : null, b.totalTimeS ? `${b.totalTimeS} s` : null,
+  ].filter(Boolean).join(', ');
+  const best = top(brewer ? rated.filter((b) => b.brewerId === brewer.id) : rated);
+  const on = brewer ? ` on the ${brewer.name}` : '';
+  if (!best) {
+    lines.push(`GOAL: 5/5 with this bean${on}. No rated brew of it${on} yet.`);
+  } else {
+    const stars = best.tasting!.stars!;
+    const age = daysOffRoast(input.bean.roastDate, best.brewedAt);
+    const which = best.id === current?.id ? 'THIS BREW' : day(best);
+    const tag = bottleneckLabel(best.tasting?.bottleneck);
+    const detail = `${which}, rated ${stars}${age !== null && age >= 0 ? `, ${age} days off roast` : ''}: ${settings(best)}${tag ? `; marked “${tag}”` : ''}`;
+    lines.push(stars >= 5
+      ? `GOAL REACHED${on}: ${detail}. Repeat it, adjusting only for the bean's age.`
+      : `GOAL: 5/5 with this bean${on}. Best so far is ${detail}. Still ${r1(5 - stars)} short.`);
+    const g = input.grinders.find((x) => x.id === best.grinderId);
+    const compared = pairs.slice(-3).some(([a, b]) => a.id === best.id && b.id === current?.id);
+    if (current && best.id !== current.id && best.grinderId === current.grinderId && best.brewerId === current.brewerId && !compared) {
+      lines.push(`From that best to THIS BREW: ${compare(best, current, g)}.`);
+    }
+  }
+  const elsewhere = brewer ? top(rated.filter((b) => b.brewerId !== brewer.id)) : undefined;
+  if (elsewhere && elsewhere.tasting!.stars! > (best?.tasting?.stars ?? 0)) {
+    lines.push(`It has done better on another brewer: ${elsewhere.tasting!.stars} on ${day(elsewhere)}${nameOf(elsewhere) ? ` with the ${nameOf(elsewhere)}` : ''}. Its grind and time don't carry over, but its taste shows what the bean can do.`);
   }
   lines.push(rated.length
     ? `Evidence: ${rated.length} rated brew${rated.length === 1 ? '' : 's'} of this bean with this method.`

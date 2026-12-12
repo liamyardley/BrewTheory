@@ -1,3 +1,4 @@
+import { BeanIdeas } from '../components/BeanIdeas';
 import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -275,6 +276,8 @@ export const BeanDetail = () => {
           <Icon name="plus" /> Brew with this
         </Link>
       )}
+
+      {bean.isActive && !bean.wishlist && <BeanIdeas bean={bean} lastBrew={brews?.[0]} />}
 
       {brews && Object.keys(averageBalance(brews.map((b) => b.tasting))).length > 0 && (
         <Section title="Average taste profile">

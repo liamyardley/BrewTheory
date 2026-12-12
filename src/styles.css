@@ -469,13 +469,25 @@ details.cafe-card > summary .chev { transition: transform 0.15s; color: var(--mu
 /* ---- bArIsta panel on the new brew form: tip, advice and AI buttons together ---- */
 .barista-panel { display: flex; flex-direction: column; gap: 0; padding: 10px 12px 12px; border-radius: var(--radius);
   background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
-.barista-panel:not(:has(.tip-line, .scan-card)) { display: none; }
+/* Empty on the new brew form when there's nothing to say; the bean page's panel always shows. */
+.barista-panel:not(.bean-ideas, :has(.tip-line, .scan-card)) { display: none; }
 .barista-head { font-weight: 800; color: var(--accent); font-size: 0.95rem; display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 /* Inside the panel, each part is a plain section, not its own box. */
 .barista-panel > .tip-line, .barista-panel > .scan-card { background: none; border: 0; border-radius: 0; padding: 8px 0 0; box-shadow: none; }
 .barista-panel > .tip-line + .scan-card, .barista-panel > .scan-card + .scan-card { border-top: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); margin-top: 8px; padding-top: 10px; }
 .barista-panel .tip-who { display: none; }
 .barista-panel .tip-line .icon-btn { margin-top: -6px; }
+.idea-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); }
+.idea-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.creativity input[type='range'] { width: 100%; margin: 0; accent-color: var(--accent); min-height: 32px; }
+.creativity input[type='range']::-webkit-slider-runnable-track { background: color-mix(in srgb, var(--accent) 35%, var(--surface)); }
+.creativity input[type='range']::-moz-range-track { background: color-mix(in srgb, var(--accent) 35%, var(--surface)); }
+.creativity-labels { display: flex; justify-content: space-between; }
+.creativity-labels button { background: none; border: 0; padding: 4px 0; font-size: 0.82rem; color: var(--muted); cursor: pointer; }
+.creativity-labels button.on { color: var(--accent); font-weight: 650; }
+.cupboard summary { cursor: pointer; }
+.barista-link { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 10px; padding-top: 6px; text-decoration: none; color: inherit;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); }
 .barista-question { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); }
 .barista-idea { padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); }
 .how-got-here summary { cursor: pointer; padding: 4px 0; }

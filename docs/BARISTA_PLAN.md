@@ -305,6 +305,34 @@ sections above describe the first version; this is how it works now.
   immersion brewer the app doesn't know by name can be marked **Works most
   like** a V60, Chemex, French press and so on (`brewer.worksLike`).
 
+### Built: aiming for 5/5, brewer by brewer, and bean ideas (December 2026)
+
+- **Stuck answers.** Two answers ran to 3,000 and 8,192 tokens on providers
+  running Gemma at 4 bits, when a good one takes about 400. Thinking is now
+  switched off outright (`reasoning: { enabled: false }`), advice asks for
+  fuller-precision providers (`quantizations`, about $0.0005 an answer), and
+  the one retry is different: another provider and no strict format.
+- **5/5 is the goal.** Never "close enough". `WHAT THE NUMBERS SAY` names the
+  best brew on this brewer, its settings, how fresh the bean was, and how far
+  short of 5 it fell. Answers open with six checks: bean, recipe, other brews,
+  history, the gap to 5/5, decision.
+- **The bean comes first.** The bean guide covers days off roast (light roasts
+  peak later), roast, process, altitude, variety, and which notes on the bag
+  haven't been tasted yet. Past brews say how fresh the bean was.
+- **Every brewer is its own.** `BREWERS` in `src/lib/brewFacts.ts` gives each
+  one's character, grind and target times by amount of water: 500 g takes
+  4:00–5:00 in a Chemex and 3:00–4:00 in a V60. The app corrects a suggested
+  time that falls outside them, and sends the grind ranges you've marked.
+- **The question is always asked**, and the bean page links to it.
+- **What should I do with this bean?** (`src/lib/ideas.ts`,
+  `src/components/BeanIdeas.tsx`): a three-step slider on the bean page.
+  1 As it comes: the best brewer and settings. 2 Make it a drink: picked from
+  the drinks menu, so its steps are the app's own. 3 Surprise me: invented,
+  from what's ticked in the cupboard, and saveable to your drinks. The latest
+  idea at each step is kept on the bean (`bean.ideas`). **Brew this** opens the
+  form filled in.
+- **Settings** shows when the build was made ("updated: 12 Dec 2026, 13:05").
+
 ## 5. Build order
 
 1. Settings: key, model, credit-limit reminder, a "Test connection" button.

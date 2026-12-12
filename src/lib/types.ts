@@ -27,6 +27,8 @@ export interface Bean {
   wishlist?: boolean;
   /** bArIsta's latest starting recipe or refine for this bean, one per method, kept so it isn't paid for twice. */
   recipes?: Partial<Record<MethodKind, SavedRecipe>>;
+  /** bArIsta's latest idea for this bean at each step of the creativity slider. */
+  ideas?: Partial<Record<IdeaLevel, BeanIdea>>;
   createdAt: string;
   updatedAt: string;
 }
@@ -183,8 +185,34 @@ export interface BaristaRecipe extends NextSettings {
   cost?: number;
 }
 
+/** 1 as it comes, 2 a drink from the menu, 3 something invented. */
+export type IdeaLevel = 1 | 2 | 3;
+
+/** "What should I do with this bean?": one answer. */
+export interface BeanIdea {
+  level: IdeaLevel;
+  title: string;
+  method: MethodKind;
+  brewerId: string;
+  /** The grind only applies on this grinder. */
+  grinderId?: string;
+  /** How to make the coffee. */
+  recipe: BaristaRecipe;
+  /** Level 2: the drinks menu entry, which has the steps. */
+  menuId?: string;
+  twist?: string;
+  /** Level 3: the invented drink. */
+  ingredients?: { item: string; amount?: string }[];
+  steps?: string[];
+  /** Once saved to your drinks. */
+  drinkId?: string;
+  /** Ideas already had at this level, so the next one is new. */
+  seen?: string[];
+  at: string;
+}
+
 /** How bArIsta got to its answer, one short line per step, shown folded. */
-export interface BaristaChecks { recipe?: string; method?: string; bean?: string; decision?: string }
+export interface BaristaChecks { bean?: string; recipe?: string; method?: string; history?: string; gap?: string; decision?: string }
 
 /** A starting recipe or refine, saved on the bean. */
 export interface SavedRecipe {
