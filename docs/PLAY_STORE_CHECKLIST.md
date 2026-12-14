@@ -152,11 +152,11 @@ work I can do; the rest need you, your accounts or your cards.
 
 ## 5. Google Play Console
 
-- [ ] Sign up with **your personal Google account** as a **personal**
+- [x] Sign up with **your personal Google account** as a **personal**
       developer account ($25, once, and it covers any future apps too).
       Turn on 2-step verification on that account first. Verify identity
       (photo ID, and proof of address may be asked for) and contact details.
-      Allow a few working days for verification.
+      Verified 14 December 2026.
 - [ ] **Developer name**: "BrewTheory" (or a studio name if you plan other
       apps). It can differ from your legal name; changes are reviewed.
 - [ ] **Trader status** (asked because the app is offered in the UK and EEA):
@@ -171,23 +171,20 @@ work I can do; the rest need you, your accounts or your cards.
 - [ ] Later, if you form a company: open an organisation account and
       transfer the app to it (Play supports app transfers).
 - [ ] Create the app: name, default language (English UK), app, free.
+      **Every answer for the forms below is in `docs/PLAY_STORE_LISTING.md`.**
 - [ ] Store listing:
-  - [ ] Short description (up to 80 characters)
-  - [ ] Full description (up to 4,000)
+  - [x] Short and full descriptions **(me)**: in `PLAY_STORE_LISTING.md`
   - [x] Icon 512 × 512: `branding/play-store-icon-512.png`
   - [x] Feature graphic 1024 × 500: `branding/play-feature-graphic-1024x500.png`
-  - [ ] Phone screenshots, at least 2 (aim for 6: home, brew, taste, map,
-        badges, The Daily Grind), portrait, e.g. 1080 × 1920 **(me)**
+  - [x] Eight phone screenshots, 1080 × 1920 **(me)**:
+        `branding/play-screenshots/`
   - [ ] Category: Food & Drink. Contact email, website, privacy policy URL.
 - [ ] App content ("Set up your app" on the dashboard; every item must be
       done before even a closed test can be published):
   - [ ] Privacy policy URL (needed for closed testing too)
-  - [ ] Data safety form. Draft answers **(me)**; you check and submit.
-        Nothing is collected by you: there's no account or server. Your log
-        stays on the phone, Drive backup goes to the user's own Drive, and AI
-        requests (only when the user adds their own key) send coffee data and
-        photos to OpenRouter. Data in transit is encrypted (HTTPS). Deletion:
-        Settings → Delete everything, and Delete Drive backup.
+  - [ ] Data safety form: answers in `PLAY_STORE_LISTING.md`. Google counts
+        data as collected when it leaves the phone, so Drive backup and the
+        AI features must be declared (optional, for app functionality).
   - [ ] Ads: none
   - [ ] Content rating questionnaire (food and drink, no violence or gambling:
         should come out as suitable for everyone)
