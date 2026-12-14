@@ -36,7 +36,7 @@ LOG EVERY BREW
 • Espresso, moka pot, pour-over, immersion and cold brew
 • Dose, grind, ratio, time and temperature, on your own grinder's scale
 • Pressure profiles and pour steps drawn as a graph
-• 28 built-in recipes, or save your own
+• 24 built-in recipes, or save your own
 • Brew again with yesterday's settings in one tap
 • See how much is left in each bag and how fresh it is
 
@@ -57,7 +57,7 @@ TASTING OUT
 
 EXPLORE
 • A map of every country your coffee came from
-• A drinks menu of 25 classics, from cortado to Vietnamese egg coffee
+• A drinks menu of 26 classics, from cortado to Vietnamese egg coffee
 • Charts of the origins, processes and methods you rate highest
 • Over 200 badges to collect, with a few hidden ones
 
